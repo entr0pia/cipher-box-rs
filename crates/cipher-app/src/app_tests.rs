@@ -309,7 +309,7 @@ async fn global_execute_action_triggers_encoding(cx: &mut TestAppContext) {
             Some("")
         );
 
-        window.press("ctrl-enter", cx);
+        window.press(actions::EXECUTE_KEY, cx);
         assert_eq!(
             find_input_in_pane(window, "enc-output-pane").value(),
             Some(expected.as_str())
