@@ -1116,7 +1116,7 @@ dependencies = [
 
 [[package]]
 name = "cipher-app"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "cipher-core",
  "embed-resource",
@@ -1125,7 +1125,7 @@ dependencies = [
 
 [[package]]
 name = "cipher-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aead",
  "aes",
