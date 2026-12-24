@@ -1,7 +1,56 @@
-[package]
-name = "cipher-box-rs"
-version = "0.1.0"
-edition = "2024"
+[workspace]
+members = ["crates/cipher-core", "crates/cipher-app"]
+resolver = "3"
 
-[dependencies]
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+# Desktop UI framework
 gpui-kit = "1.1.0"
+
+# RustCrypto core traits
+cipher = { version = "0.5.3", features = ["alloc", "block-padding", "zeroize"] }
+digest = { version = "0.11.3", features = ["alloc", "mac", "oid", "zeroize"] }
+aead = "0.6.1"
+elliptic-curve = "0.14.3"
+signature = "3.0.0"
+pkcs8 = { version = "0.11.0", features = ["pem", "std"] }
+spki = { version = "0.8.1", features = ["pem", "std"] }
+
+# Symmetric ciphers and modes
+aes = "0.9.4"
+sm4 = { version = "0.6.0", features = ["zeroize"] }
+cbc = { version = "0.2.1", features = ["alloc", "block-padding", "zeroize"] }
+ctr = { version = "0.10.1", features = ["alloc", "zeroize"] }
+ecb = { version = "0.2.1", features = ["alloc", "block-padding", "zeroize"] }
+
+# AEAD ciphers (SM4-GCM uses aes_gcm::AesGcm<sm4::Sm4, U12>)
+aes-gcm = "0.11.1"
+chacha20poly1305 = "0.11.0"
+
+# Asymmetric ciphers
+sm2 = "0.14.0"
+rsa = { version = "0.10.0", features = ["pkcs1v15"] }
+
+# Hashing and HMAC
+sm3 = "0.5.0"
+sha2 = "0.11.3"
+sha3 = "0.12.0"
+md-5 = "0.11.0"
+sha1 = "0.11.0"
+blake3 = "1.8.9"
+hmac = { version = "0.13.0", features = ["zeroize"] }
+
+# Encoding
+base64 = "0.23.1"
+hex = "0.4.3"
+data-encoding = "2.11.1"
+percent-encoding = "2.3.2"
+
+# Security and utilities
+zeroize = { version = "1.9.2", features = ["derive"] }
+rand = "0.10.5"
+thiserror = "2.0.24"

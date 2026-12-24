@@ -1,0 +1,50 @@
+[package]
+name = "cipher-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# RustCrypto core traits
+cipher.workspace = true
+digest.workspace = true
+aead.workspace = true
+elliptic-curve.workspace = true
+signature.workspace = true
+pkcs8.workspace = true
+spki.workspace = true
+
+# Symmetric ciphers and modes
+aes.workspace = true
+sm4.workspace = true
+cbc.workspace = true
+ctr.workspace = true
+ecb.workspace = true
+
+# AEAD ciphers
+aes-gcm.workspace = true
+chacha20poly1305.workspace = true
+
+# Asymmetric ciphers
+sm2.workspace = true
+rsa.workspace = true
+
+# Hashing and HMAC
+sm3.workspace = true
+sha2.workspace = true
+sha3.workspace = true
+md-5.workspace = true
+sha1.workspace = true
+blake3.workspace = true
+hmac.workspace = true
+
+# Encoding
+base64.workspace = true
+hex.workspace = true
+data-encoding.workspace = true
+percent-encoding.workspace = true
+
+# Security and utilities
+zeroize.workspace = true
+rand.workspace = true
+thiserror.workspace = true
