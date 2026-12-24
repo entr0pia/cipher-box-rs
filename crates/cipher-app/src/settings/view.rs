@@ -6,6 +6,7 @@ use gpui_kit::{
         button::{Button, ButtonGroup, ButtonVariants as _},
         group_box::{GroupBox, GroupBoxVariants as _},
         h_flex,
+        link::Link,
         scroll::ScrollableElement as _,
         select::{SearchableVec, Select, SelectEvent, SelectState},
         v_flex,
@@ -21,6 +22,8 @@ use super::state::{
     AppPreferences, LocalePreference, ThemePreference, current_locale_pref, current_preferences,
     current_strings, set_locale_pref, set_theme,
 };
+
+const REPO_URL: &str = "https://github.com/entr0pia/cipher-box-rs";
 
 fn locale_pref_index(pref: LocalePreference) -> usize {
     LocalePreference::ALL
@@ -256,6 +259,8 @@ impl SettingsView {
                     .items_center()
                     .justify_between()
                     .gap_4()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
                     .child(
                         div()
                             .text_sm()
@@ -268,6 +273,27 @@ impl SettingsView {
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
                             .child(env!("CARGO_PKG_VERSION")),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .py_2()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().foreground)
+                            .child(s.settings.repo_label),
+                    )
+                    .child(
+                        Link::new("settings-repo-link")
+                            .href(REPO_URL)
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_xs()
+                            .child(REPO_URL),
                     ),
             );
 
