@@ -1,5 +1,8 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod actions;
 mod app;
+mod app_assets;
 mod asymmetric;
 mod encoding;
 mod hash;
@@ -9,14 +12,14 @@ mod shared;
 mod symmetric;
 
 use gpui_kit::{
-    AppContext as _, Bounds, TaskExt as _, WindowBounds, WindowOptions, application, assets,
+    AppContext as _, Bounds, TaskExt as _, WindowBounds, WindowOptions, application,
     component::TitleBar, init, open_window, px, size,
 };
 
-use crate::app::AppShell;
+use crate::{app::AppShell, app_assets::AppAssets};
 
 fn main() {
-    application().with_assets(assets::AllAssets).run(|cx| {
+    application().with_assets(AppAssets).run(|cx| {
         init(cx);
         let prefs = settings::load_preferences();
         cx.set_global(prefs);

@@ -1,14 +1,23 @@
-# cipher-box-rs
-
-English | [简体中文](./README.zh-CN.md)
+<div align="center">
+  <img src="./crates/cipher-app/assets/logo.png" alt="cipher-box-rs logo" width="96" />
+  <h1>cipher-box-rs</h1>
+  <p>English | <a href="./README.zh-CN.md">简体中文</a></p>
+</div>
 
 A fast, native, cross-platform desktop cryptography toolbox built with **Rust** and **[GPUI Kit](https://gpui-kit.com/)**, supporting international cryptographic standards alongside Chinese commercial cryptography (**SM2**, **SM3**, **SM4**).
 
 ## Screenshots
 
-<!-- Screenshots will be added here -->
-
-_Screenshots coming soon._
+<table>
+  <tr>
+    <td align="center"><img src="./images/encoding.jpg" alt="Encoding" width="100%" /><br /><sub>Encoding</sub></td>
+    <td align="center"><img src="./images/hash.jpg" alt="Hash &amp; HMAC" width="100%" /><br /><sub>Hash &amp; HMAC</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="./images/symmetric.jpg" alt="Symmetric Cryptography" width="100%" /><br /><sub>Symmetric Cryptography</sub></td>
+    <td align="center"><img src="./images/asymmetric.jpg" alt="Asymmetric Cryptography" width="100%" /><br /><sub>Asymmetric Cryptography</sub></td>
+  </tr>
+</table>
 
 ## Features
 

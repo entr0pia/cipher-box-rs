@@ -309,7 +309,7 @@ async fn global_execute_action_triggers_encoding(cx: &mut TestAppContext) {
             Some("")
         );
 
-        window.press("ctrl-enter", cx);
+        window.press(actions::EXECUTE_KEY, cx);
         assert_eq!(
             find_input_in_pane(window, "enc-output-pane").value(),
             Some(expected.as_str())
@@ -640,4 +640,128 @@ async fn encoding_mode_switch_does_not_calculate_or_error(cx: &mut TestAppContex
         );
     })
     .expect("update window");
+}
+
+#[gpui_kit::test]
+async fn hash_input_format_switch_auto_recomputes(cx: &mut TestAppContext) {
+    let hex_input = "68656c6c6f"; // "hello"
+    let expected_utf8_hash = sha256_hex_bytes(hex_input.as_bytes());
+    let expected_hex_hash = sha256_hex_bytes(b"hello");
+    assert_ne!(expected_utf8_hash, expected_hex_hash);
+
+    let (handle, shell) = open_app_window(cx).await;
+    let hash_view = cx.read(|cx| shell.read(cx).hash.clone());
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        click_nav(window, "哈希", cx);
+        window.click("hash-clear", cx);
+        let hash_in = find_input_in_pane(window, "hash-drop-zone");
+        click_snapshot(window, &hash_in, cx);
+        window.input(hex_input, cx);
+        window.click("hash-run", cx);
+        assert_eq!(hash_view.read(cx).output_text(cx), expected_utf8_hash);
+
+        // Switch hash-in-fmt from UTF-8 (0) -> Hex (1); should auto-recompute.
+        window.click("hash-in-fmt", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .expect("switch hash input format");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(hash_view.read(cx).output_text(cx), expected_hex_hash);
+    })
+    .expect("verify hash auto-recompute");
+}
+
+#[gpui_kit::test]
+async fn symmetric_format_switches_auto_recompute_and_tab_stays_manual(cx: &mut TestAppContext) {
+    let (handle, shell) = open_app_window(cx).await;
+    let initial_b64 = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let initial_b64_set = initial_b64.clone();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        click_nav(window, "对称密码", cx);
+        assert_eq!(shell.read(cx).active_nav(), NavItem::Symmetric);
+
+        let out = find_input_in_pane(window, "sym-output-pane")
+            .value()
+            .expect("initial ciphertext")
+            .to_string();
+        assert!(!out.is_empty());
+        *initial_b64_set.borrow_mut() = out;
+
+        // Switching sym-out-fmt from Base64 (0) -> Hex (1) auto-recomputes.
+        window.click("sym-out-fmt", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .expect("switch symmetric output format");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let initial = initial_b64.borrow().clone();
+        let hex_out = find_input_in_pane(window, "sym-output-pane")
+            .value()
+            .expect("hex ciphertext")
+            .to_string();
+        assert_ne!(hex_out, initial);
+        let decoded_b64 = cipher_core::decode_bytes(&initial, BytesFormat::Base64)
+            .expect("valid base64 ciphertext");
+        let decoded_hex =
+            cipher_core::decode_bytes(&hex_out, BytesFormat::Hex).expect("valid hex ciphertext");
+        assert_eq!(decoded_hex, decoded_b64);
+
+        // Switching sym-in-fmt from UTF-8 (0) -> Hex (1) on "6869" auto-recomputes.
+        window.click("sym-clear", cx);
+        let sym_in = find_input_in_pane(window, "sym-input-pane");
+        click_snapshot(window, &sym_in, cx);
+        window.input("6869", cx);
+        assert_eq!(
+            find_input_in_pane(window, "sym-output-pane").value(),
+            Some("")
+        );
+
+        window.click("sym-in-fmt", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .expect("switch symmetric input format");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let enc_hex_input = find_input_in_pane(window, "sym-output-pane")
+            .value()
+            .expect("encrypted hex bytes")
+            .to_string();
+        assert!(!enc_hex_input.is_empty());
+
+        // Switching top tab Encrypt (0) -> Decrypt (1) must NOT auto-recompute.
+        click_tab_in_bar(window, "sym-op-tab", 1, cx);
+        assert_eq!(
+            find_input_in_pane(window, "sym-output-pane").value(),
+            Some(enc_hex_input.as_str())
+        );
+    })
+    .expect("verify symmetric auto-recompute and manual tab switch");
+}
+
+#[gpui_kit::test]
+async fn app_assets_embeds_brand_logo(_cx: &mut TestAppContext) {
+    use gpui_kit::AssetSource as _;
+
+    let data = crate::app_assets::AppAssets
+        .load(crate::app_assets::LOGO_ASSET_PATH)
+        .expect("load brand logo")
+        .expect("brand logo bytes present");
+    assert!(data.starts_with(b"\x89PNG\r\n\x1a\n"));
 }

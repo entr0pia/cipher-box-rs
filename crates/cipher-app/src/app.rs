@@ -13,11 +13,12 @@ use gpui_kit::{
         status_bar::StatusBar,
         v_flex,
     },
-    div, px,
+    div, img, px,
 };
 
 use crate::{
     actions::{APP_KEY_CONTEXT, ClearAll, CopyOutput, Execute, SwapIo},
+    app_assets::LOGO_ASSET_PATH,
     asymmetric::AsymmetricView,
     encoding::EncodingView,
     hash::HashView,
@@ -257,11 +258,7 @@ impl AppShell {
             .items_center()
             .gap_2()
             .min_w_0()
-            .child(
-                Icon::new(IconName::Lock)
-                    .size_4()
-                    .text_color(cx.theme().primary),
-            )
+            .child(img(LOGO_ASSET_PATH).size_5().flex_shrink_0())
             .child(
                 div()
                     .text_xs()

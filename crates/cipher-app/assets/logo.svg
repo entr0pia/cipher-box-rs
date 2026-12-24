@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="crab" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF7F3A"/>
+      <stop offset="100%" stop-color="#E23E08"/>
+    </linearGradient>
+    <linearGradient id="faceTop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFA36B"/>
+      <stop offset="100%" stop-color="#FF7432"/>
+    </linearGradient>
+    <linearGradient id="faceLeft" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF6D26"/>
+      <stop offset="100%" stop-color="#E6410B"/>
+    </linearGradient>
+    <linearGradient id="faceRight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#CC3608"/>
+      <stop offset="100%" stop-color="#9A2404"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="translate(128,121.5) scale(1.22) translate(-128,-128)">
+    <!-- Crab legs flanking the cipher cube -->
+    <g stroke="url(#crab)" stroke-width="15" stroke-linecap="round" fill="none">
+      <path d="M74 162 L40 178"/>
+      <path d="M84 188 L54 210"/>
+      <path d="M182 162 L216 178"/>
+      <path d="M172 188 L202 210"/>
+    </g>
+
+    <!-- Crab pincers framing the top of the cipher box -->
+    <path d="M78 122 C44 114 30 82 44 54 C48 47 58 50 59 60 C60 73 67 78 74 76 C80 74 81 65 77 57 C74 50 82 45 88 54 C97 69 96 94 88 112 Z" fill="url(#crab)"/>
+    <path d="M178 122 C212 114 226 82 212 54 C208 47 198 50 197 60 C196 73 189 78 182 76 C176 74 175 65 179 57 C182 50 174 45 168 54 C159 69 160 94 168 112 Z" fill="url(#crab)"/>
+
+    <!-- Isometric cipher cube / box -->
+    <polygon points="128,72 190,107 128,142 66,107" fill="url(#faceTop)" stroke="url(#faceTop)" stroke-width="10" stroke-linejoin="round"/>
+    <polygon points="66,107 128,142 128,204 66,169" fill="url(#faceLeft)" stroke="url(#faceLeft)" stroke-width="10" stroke-linejoin="round"/>
+    <polygon points="190,107 128,142 128,204 190,169" fill="url(#faceRight)" stroke="url(#faceRight)" stroke-width="10" stroke-linejoin="round"/>
+
+    <!-- Warm cube face seam -->
+    <path d="M128 142 V204 M128 142 L66 107 M128 142 L190 107" stroke="#6E1B04" stroke-opacity="0.58" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Top face diamond block -->
+    <polygon points="128,92 150,105 128,118 106,105" fill="#FFFFFF" fill-opacity="0.95"/>
+
+    <!-- Left / right cipher bit bars -->
+    <path d="M86 138 L108 150 M86 158 L108 170" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="8" stroke-linecap="round"/>
+    <path d="M148 156 L170 144 M148 176 L170 164" stroke="#FFFFFF" stroke-opacity="0.82" stroke-width="8" stroke-linecap="round"/>
+  </g>
+</svg>
