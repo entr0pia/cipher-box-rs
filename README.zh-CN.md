@@ -1,14 +1,23 @@
-# cipher-box-rs
-
-[English](./README.md) | 简体中文
+<div align="center">
+  <img src="./crates/cipher-app/assets/logo.png" alt="cipher-box-rs logo" width="96" />
+  <h1>cipher-box-rs</h1>
+  <p><a href="./README.md">English</a> | 简体中文</p>
+</div>
 
 基于 **Rust** 与 **[GPUI Kit](https://gpui-kit.com/)** 构建的跨平台原生桌面密码学工具箱，支持国际主流密码算法与国密 **SM2 / SM3 / SM4** 算法。
 
 ## 界面预览
 
-<!-- 后续补充截图 -->
-
-*界面截图待补充。*
+<table>
+  <tr>
+    <td align="center"><img src="./images/encoding.jpg" alt="编码转换" width="100%" /><br /><sub>编码转换</sub></td>
+    <td align="center"><img src="./images/hash.jpg" alt="哈希与 HMAC" width="100%" /><br /><sub>哈希与 HMAC</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="./images/symmetric.jpg" alt="对称密码" width="100%" /><br /><sub>对称密码</sub></td>
+    <td align="center"><img src="./images/asymmetric.jpg" alt="非对称密码" width="100%" /><br /><sub>非对称密码</sub></td>
+  </tr>
+</table>
 
 ## 核心功能
 

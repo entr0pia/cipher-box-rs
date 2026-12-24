@@ -515,7 +515,7 @@ impl SymmetricView {
         &mut self,
         _: &Entity<SelectState<SearchableVec<&'static str>>>,
         event: &SelectEvent<SearchableVec<&'static str>>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let SelectEvent::Confirm(Some(_)) = event else {
@@ -526,9 +526,16 @@ impl SymmetricView {
             .read(cx)
             .selected_index(cx)
             .map_or(0, |ix| ix.row);
-        if let Some(&fmt) = INPUT_FORMATS.get(row) {
+        if let Some(&fmt) = INPUT_FORMATS.get(row)
+            && self.state.input_format != fmt
+        {
             self.state.input_format = fmt;
-            cx.notify();
+            if !self.input.read(cx).value().is_empty() {
+                self.execute_primary(window, cx);
+            } else {
+                self.state.error = None;
+                cx.notify();
+            }
         }
     }
 
@@ -536,7 +543,7 @@ impl SymmetricView {
         &mut self,
         _: &Entity<SelectState<SearchableVec<&'static str>>>,
         event: &SelectEvent<SearchableVec<&'static str>>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let SelectEvent::Confirm(Some(_)) = event else {
@@ -547,9 +554,16 @@ impl SymmetricView {
             .read(cx)
             .selected_index(cx)
             .map_or(0, |ix| ix.row);
-        if let Some(&fmt) = OUTPUT_FORMATS.get(row) {
+        if let Some(&fmt) = OUTPUT_FORMATS.get(row)
+            && self.state.output_format != fmt
+        {
             self.state.output_format = fmt;
-            cx.notify();
+            if !self.input.read(cx).value().is_empty() {
+                self.execute_primary(window, cx);
+            } else {
+                self.state.error = None;
+                cx.notify();
+            }
         }
     }
 }

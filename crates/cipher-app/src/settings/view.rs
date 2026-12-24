@@ -11,12 +11,12 @@ use gpui_kit::{
         select::{SearchableVec, Select, SelectEvent, SelectState},
         v_flex,
     },
-    div,
+    div, img,
     prelude::FluentBuilder as _,
     px,
 };
 
-use crate::i18n::Locale;
+use crate::{app_assets::LOGO_ASSET_PATH, i18n::Locale};
 
 use super::state::{
     AppPreferences, LocalePreference, ThemePreference, current_locale_pref, current_preferences,
@@ -239,17 +239,27 @@ impl SettingsView {
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
-                        div()
-                            .text_sm()
-                            .font_medium()
-                            .text_color(cx.theme().foreground)
-                            .child(s.settings.app_name),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("Rust · GPUI Kit"),
+                        h_flex()
+                            .items_center()
+                            .gap_3()
+                            .child(img(LOGO_ASSET_PATH).size_10().flex_shrink_0())
+                            .child(
+                                v_flex()
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child(s.settings.app_name),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Rust · GPUI Kit"),
+                                    ),
+                            ),
                     ),
             )
             .child(

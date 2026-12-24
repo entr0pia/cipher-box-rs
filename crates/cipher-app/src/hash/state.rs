@@ -180,11 +180,19 @@ impl HashView {
         subscriptions.push(cx.subscribe_in(
             &input_format_select,
             window,
-            |this, _, event: &SelectEvent<SearchableVec<&'static str>>, _window, cx| {
+            |this, _, event: &SelectEvent<SearchableVec<&'static str>>, window, cx| {
                 if let SelectEvent::Confirm(Some(label)) = event {
-                    this.input_format = parse_byte_format(label);
-                    this.clear_stale_status();
-                    cx.notify();
+                    let next = parse_byte_format(label);
+                    if this.input_format != next {
+                        this.input_format = next;
+                        if !this.is_file_mode() && !this.input_textarea.read(cx).value().is_empty()
+                        {
+                            this.execute_primary(window, cx);
+                        } else {
+                            this.clear_stale_status();
+                            cx.notify();
+                        }
+                    }
                 }
             },
         ));
