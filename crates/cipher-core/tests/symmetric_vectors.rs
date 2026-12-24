@@ -300,15 +300,20 @@ fn nopadding_unaligned_and_bad_pkcs7_return_invalid_padding() {
             Err(CipherError::InvalidPadding)
         ));
 
+        // Encrypt deterministically invalid PKCS#7 blocks with NoPadding so decryption
+        // always fails unpadding instead of risking a random 0x01 tail byte.
+        let zero_pad_ct = encrypt(&params, &[0u8; 16]).unwrap();
+        let mismatch_pad_ct = encrypt(&params, b"bad-padding-000\x02").unwrap();
         let pkcs7_params = SymmetricParams {
             padding: PaddingMode::Pkcs7,
             ..params
         };
-        let mut ct = encrypt(&pkcs7_params, b"hello pkcs7").unwrap();
-        let last = ct.len() - 1;
-        ct[last] ^= 0xff;
         assert!(matches!(
-            decrypt(&pkcs7_params, &ct),
+            decrypt(&pkcs7_params, &zero_pad_ct),
+            Err(CipherError::InvalidPadding)
+        ));
+        assert!(matches!(
+            decrypt(&pkcs7_params, &mismatch_pad_ct),
             Err(CipherError::InvalidPadding)
         ));
         assert!(matches!(
