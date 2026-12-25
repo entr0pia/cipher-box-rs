@@ -142,13 +142,19 @@ pub struct SymmetricStrings {
 #[derive(Debug, Clone, Copy)]
 pub struct AsymmetricStrings {
     pub status_prefix: &'static str,
+    pub group_classic: &'static str,
+    pub group_pqc: &'static str,
+    pub param_label: &'static str,
     pub tab_keys: &'static str,
     pub tab_crypto: &'static str,
     pub tab_sign: &'static str,
+    pub tab_kem: &'static str,
     pub format_label: &'static str,
     pub bits_label: &'static str,
     pub user_id_label: &'static str,
     pub user_id_placeholder: &'static str,
+    pub context_label: &'static str,
+    pub context_placeholder: &'static str,
     pub generate_keypair: &'static str,
     pub public_key: &'static str,
     pub private_key: &'static str,
@@ -158,11 +164,17 @@ pub struct AsymmetricStrings {
     pub decrypt: &'static str,
     pub sign: &'static str,
     pub verify: &'static str,
+    pub encapsulate: &'static str,
+    pub decapsulate: &'static str,
     pub crypto_input_placeholder: &'static str,
     pub sign_message: &'static str,
     pub sign_message_placeholder: &'static str,
     pub signature: &'static str,
     pub signature_placeholder: &'static str,
+    pub ciphertext: &'static str,
+    pub ciphertext_placeholder: &'static str,
+    pub shared_secret: &'static str,
+    pub shared_secret_placeholder: &'static str,
     pub verify_passed: &'static str,
     pub verify_failed: &'static str,
 }
@@ -197,6 +209,8 @@ pub struct ErrorStrings {
     pub signature_invalid: &'static str,
     pub need_public_key: &'static str,
     pub need_private_key: &'static str,
+    pub err_context_too_long: &'static str,
+    pub err_ciphertext_length: &'static str,
 }
 
 pub fn status_encoding(locale: Locale, algo: &str) -> String {

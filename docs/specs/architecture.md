@@ -2,7 +2,7 @@
 
 ## 1. 项目定位与设计原则
 
-`cipher-box-rs` 是基于 Rust 与 `gpui-kit` 构建的桌面端密码学工具箱，覆盖对称密码、非对称密码、哈希与编码转换四类核心能力，并原生支持国密 SM2、SM3、SM4 算法。
+`cipher-box-rs` 是基于 Rust 与 `gpui-kit` 构建的桌面端密码学工具箱，覆盖对称密码、非对称密码、哈希与编码转换四类核心能力，原生支持国密 SM2、SM3、SM4、经典 Ed25519 以及 NIST 后量子标准 ML-KEM、ML-DSA 与 SLH-DSA。
 
 核心工程原则如下：
 
@@ -22,7 +22,10 @@
 cipher-box-rs/
 ├── Cargo.toml                        # Workspace 编排与统一依赖版本管理
 ├── docs/
-│   └── design-spec.md                # 本文档
+│   ├── specs/
+│   │   ├── architecture.md           # 总体架构与功能规格（本文档）
+│   │   └── ui-ux.md                  # 桌面端 UI/UX 与交互规范
+│   └── changes/                      # 规划中与进行中的增量变更及归档
 └── crates/
     ├── cipher-core/                  # 纯 Rust 密码学内核，零 UI 依赖
     │   ├── Cargo.toml
@@ -45,14 +48,23 @@ cipher-box-rs/
     │   │   │   └── aead.rs           # AES-GCM / SM4-GCM / ChaCha20-Poly1305
     │   │   ├── asymmetric.rs         # 非对称密码模块入口
     │   │   └── asymmetric/
-    │   │       ├── keypair.rs        # 密钥对表示与 PEM / DER / Hex 转换
+    │   │       ├── keypair.rs        # KeyPair、KemEncapsulation 与通用密钥格式
+    │   │       ├── pqc_types.rs      # ML-KEM / ML-DSA / SLH-DSA 参数集元信息
     │   │       ├── rsa.rs            # RSA 加解密与签名验签
-    │   │       └── sm2.rs            # SM2 加解密与签名验签
+    │   │       ├── sm2.rs            # SM2 加解密与签名验签
+    │   │       ├── ed25519.rs        # Ed25519 密钥生成与签名验签
+    │   │       ├── ml_kem.rs         # ML-KEM 密钥生成、封装与解封装
+    │   │       ├── ml_dsa.rs         # ML-DSA 密钥生成与带 Context 签名验签
+    │   │       └── slh_dsa.rs        # SLH-DSA 12 参数集密钥生成与签验签
     │   └── tests/                    # 官方标准测试向量集成测试
     │       ├── encoding_vectors.rs
     │       ├── hash_vectors.rs
     │       ├── symmetric_vectors.rs
-    │       └── asymmetric_vectors.rs
+    │       ├── asymmetric_vectors.rs
+    │       ├── ed25519_vectors.rs
+    │       ├── ml_kem_vectors.rs
+    │       ├── ml_dsa_vectors.rs
+    │       └── slh_dsa_vectors.rs
     └── cipher-app/                   # GPUI Kit 桌面应用
         ├── Cargo.toml                # 仅依赖 cipher-core 与 gpui-kit
         └── src/
@@ -78,6 +90,8 @@ cipher-box-rs/
             ├── asymmetric.rs
             └── asymmetric/
                 ├── state.rs
+                ├── ops.rs
+                ├── panels.rs
                 └── view.rs
 ```
 
@@ -100,7 +114,7 @@ cipher-box-rs/
 | 桌面框架 | `gpui-kit` | 应用框架、主题、组件库与默认图标集 |
 | 对称密码与模式 | `aes`、`sm4`、`cbc`、`ctr`、`ecb`、`cipher` | AES 与 SM4 分组加密、工作模式及 PKCS7 填充 |
 | AEAD 认证加密 | `aes-gcm`、`chacha20poly1305`、`aead` | AES-GCM、SM4-GCM 与 ChaCha20-Poly1305 |
-| 非对称与密钥编码 | `sm2`、`rsa`、`pkcs8`、`spki`、`elliptic-curve`、`signature` | SM2 与 RSA 密钥生成、PEM/DER 解析、加解密与签验签 |
+| 非对称与密钥编码 | `sm2`、`rsa`、`ed25519-dalek`、`ml-kem`、`ml-dsa`、`slh-dsa`、`pkcs8`、`spki`、`elliptic-curve`、`signature`、`kem` | 经典与后量子密钥生成、PEM/DER/裸字节解析、加解密、签验签与密钥封装 |
 | 哈希与 HMAC | `sm3`、`sha2`、`sha3`、`md-5`、`sha1`、`blake3`、`hmac`、`digest` | 统一 `Digest` 泛型驱动的全部摘要与 HMAC 计算 |
 | 编码转换 | `base64`、`hex`、`data-encoding`、`percent-encoding` | Base64、Base64URL、Hex、Base32、URL 编解码 |
 | 安全与基础工具 | `zeroize`、`rand`、`thiserror` | 密钥内存清零、密码学安全随机数、结构化错误定义 |
@@ -124,16 +138,31 @@ cipher-box-rs/
 
 ### 4.2 非对称密码
 
-首期范围严格聚焦 **SM2** 与 **RSA**，划分为「密钥管理」「加解密」「签名与验签」三个子任务。
+支持三类经典算法（**SM2**、**RSA**、**Ed25519**）与全部三项 NIST 正式后量子标准（**ML-KEM**、**ML-DSA**、**SLH-DSA**），按算法能力自适应展示「密钥」「加解密」「签名验签」「密钥封装」子标签，完整扩展设计存档见 [2026-12-25-asymmetric-pqc/design.md](../changes/archive/2026-12-25-asymmetric-pqc/design.md)。所有私钥、种子与共享密钥在内存中通过 `SecretBytes` 或 `Zeroizing` 管理，释放时自动清零；解析 PEM 时校验 OID 与当前算法及参数集一致。
 
 - **SM2**：
   - 密钥对生成：基于国密 SM2 曲线，支持 PEM 与裸 Hex 公私钥导入导出。
   - 加解密：支持密文拼接顺序切换，默认 `C1C3C2`，兼容旧标准 `C1C2C3`；密文格式支持 `Hex` 与 `Base64`。
-  - 签名与验签：支持自定义用户标识 User ID，默认值 `1234567812345678`；输出签名支持 `Hex` 与 `Base64`，验签返回明确布尔结果。
+  - 签名与验签：支持自定义用户标识 User ID，默认值 `1234567812345678`；输出签名支持 `Hex` 与 `Base64`，默认 `Hex`，验签返回明确布尔结果。
 - **RSA**：
   - 密钥对生成：支持 2048、3072、4096 位，异步后台执行并显示运行状态，支持 PKCS#8 / PKCS#1 / SPKI PEM 格式。
   - 加解密：支持 `OAEP-SHA256` 与 `PKCS1v15`。
-  - 签名与验签：支持 `PSS-SHA256` 与 `PKCS1v15-SHA256`。
+  - 签名与验签：支持 `PSS-SHA256` 与 `PKCS1v15-SHA256`，默认 `Hex` 输出。
+- **Ed25519**：
+  - 密钥对生成：默认 `PEM`，支持 `PEM`、`Base64` 与 `Hex`。
+  - 签名与验签：纯 Ed25519 确定性 64 字节签名，支持 `Hex` 与 `Base64`，默认 `Hex`。
+- **ML-KEM**（NIST FIPS 203）：
+  - 参数集：支持 `ML-KEM-512`、`ML-KEM-768` 与 `ML-KEM-1024`，默认 `ML-KEM-768`。
+  - 密钥格式：默认 `PEM`，支持 `PEM`、`Base64` 与 `Hex`；私钥解析兼容 64 字节种子与完整展开私钥。
+  - 密钥封装：封装输出密文与 32 字节共享密钥；解封装严格校验密文长度，合法长度密文篡改遵循隐式拒绝机制输出伪随机共享密钥；密文与共享密钥支持 `Base64` 与 `Hex`，默认 `Base64`。
+- **ML-DSA**（NIST FIPS 204）：
+  - 参数集：支持 `ML-DSA-44`、`ML-DSA-65` 与 `ML-DSA-87`，默认 `ML-DSA-65`。
+  - 密钥格式：默认 `PEM`，支持 `PEM`、`Base64` 与 `Hex`；私钥解析兼容 32 字节种子与完整展开私钥。
+  - 签名与验签：支持可选 `Context` 输入，上限 255 字节；签名支持 `Base64` 与 `Hex`，默认 `Base64`。
+- **SLH-DSA**（NIST FIPS 205）：
+  - 参数集：完整覆盖 `SHA2` 与 `SHAKE` 两族全部 12 个参数集（`128s / 128f / 192s / 192f / 256s / 256f`），默认 `SLH-DSA-SHA2-128f`。
+  - 密钥格式：默认 `PEM`，支持 `PEM`、`Base64` 与 `Hex`。
+  - 签名与验签：支持可选 `Context` 输入，上限 255 字节；签名支持 `Base64` 与 `Hex`，默认 `Base64`。
 
 ### 4.3 哈希与 MAC
 
@@ -159,7 +188,7 @@ cipher-box-rs/
 `cipher-core` 对外只暴露领域语义类型，不泄漏底层加密库错误细节：
 
 - `BytesFormat`：`Utf8`、`Hex`、`HexUpper`、`Base64`、`Base64Url`。
-- `CipherError`：使用 `thiserror` 定义，区分 `InvalidEncoding`、`InvalidKeyLength { expected, actual }`、`InvalidIvLength { expected, actual }`、`InvalidPadding`、`AuthenticationFailed`、`InvalidKeyFormat`、`SignatureInvalid`、`Io(std::io::Error)`、`AlgorithmError(String)`。
+- `CipherError`：使用 `thiserror` 定义，区分 `InvalidEncoding`、`InvalidKeyLength { expected, actual }`、`InvalidIvLength { expected, actual }`、`InvalidPadding`、`AuthenticationFailed`、`InvalidKeyFormat`、`SignatureInvalid`、`ContextTooLong { max, actual }`、`InvalidCiphertextLength { expected, actual }`、`Io(std::io::Error)`、`AlgorithmError(String)`。
 - 敏感密钥载体：封装 `SecretBytes` 并派生 `ZeroizeOnDrop`，避免密钥长期驻留内存。
 
 ### 5.2 流式哈希统一契约
@@ -184,13 +213,15 @@ pub fn digest_bytes(
 
 耗时操作采用统一异步状态模型，禁止在 `render` 中触发计算或变更状态：
 
-- 适用场景：大文件哈希、RSA 密钥对生成、SM2 密钥对生成。
-- 调度机制：由事件回调调用 `cx.background_spawn(...)` 在后台执行，状态持有递增的 `revision: u64`。任务返回时核对 `revision`，若已过时直接丢弃结果。
+- 适用场景：大文件哈希、全部非对称算法密钥对生成、ML-KEM 封装/解封装及 ML-DSA/SLH-DSA 签名/验签。
+- 调度机制：由事件回调调用 `cx.background_spawn(...)` 在后台执行，密钥生成与密码运算各自持有递增的 `revision: u64`。任务返回时核对 `revision`，若已过时直接丢弃结果。
 - 显式状态：`TaskStatus::Idle`、`TaskStatus::Running`、`TaskStatus::Failed(String)`。运行中禁用重复提交，保留上一次有效界面上下文。
 
 ---
 
 ## 6. 桌面界面与 GPUI Kit 规范
+
+完整的界面结构、组件选型、交互契约与验收清单见独立规范 [ui-ux.md](./ui-ux.md)，本节保留架构级要点。
 
 ### 6.1 窗口布局结构
 
@@ -209,20 +240,25 @@ pub fn digest_bytes(
 | --- | --- | --- |
 | 窗口栏与状态栏 | `TitleBar`、`StatusBar` | 保持窗口拖拽区，状态栏展示当前算法或后台进度 |
 | 左侧能力切换 | `Sidebar`、`SidebarMenu` | 选中态由组件表面表达，不添加 web 风格左侧竖条 |
-| 子任务切换 | `TabBar`、`Tab` | 用于非对称密码的「密钥」「加解密」「签验签」切换 |
+| 子任务切换 | `TabBar`、`Tab` | 按算法能力展示非对称「密钥」「加解密」「签名验签」「密钥封装」及模式切换 |
 | 文本与密文编辑 | `Textarea`、`Input` | 密钥、密文与摘要统一使用等宽字体，保留清晰焦点环 |
-| 参数配置表单 | `Form`、`Select`、`Switch` | 控件标签简短直接，按选项集合大小选型 |
+| 参数配置表单 | `Form`、`Select`、`Switch` | 控件标签简短直接，非对称顶栏使用分组 `Select` 与按需参数集 `Select` |
 | 分栏与容器 | `Resizable`、`GroupBox` | 输入输出可调比例，避免卡片套卡片 |
 | 命令与反馈 | `Button`、`ButtonGroup`、`Clipboard`、`Alert` | 仅默认提交操作使用 `primary`，错误内联呈现 |
 
-### 6.3 键盘与动作体系
+### 6.3 键盘与交互规范
 
 通过 GPUI `actions!` 统一定义常用操作并绑定快捷键，按钮、菜单与快捷键共用同一命令入口：
 
-- `Execute`：`Ctrl+Enter`，触发当前视图主操作。
+- `Execute`：通过 `actions::EXECUTE_KEY` 按平台绑定，macOS 为 `cmd-enter`，Windows / Linux 为 `ctrl-enter`，触发当前视图主操作；集成测试必须引用 `actions::EXECUTE_KEY`。
 - `SwapIo`：将输出内容回填到输入区。
-- `CopyOutput`：复制当前结果到剪贴板。
+- `CopyOutput`：复制当前结果到剪贴板，在密钥封装页复制共享密钥。
 - `ClearAll`：清空当前输入与输出。
+
+操作触发边界统一遵循以下规范：
+
+- **模式切换保持手动**：切换编码/解码、加密/解密、签名/验签、封装/解封装等操作方向或子标签时，不自动执行计算，也不触发报错，同时清除过时的错误提示与验签结果。
+- **格式切换即时生效**：在哈希与对称模块切换输入/输出格式时，若输入非空则自动重算；在非对称模块切换 `Hex` / `Base64` 编码格式时，对已有有效结果原地重编码为目标格式，不重复触发随机化或耗时密码运算。
 
 ---
 
@@ -231,8 +267,8 @@ pub fn digest_bytes(
 测试按层次下沉，优先在最低成本层验证正确性：
 
 1. **`cipher-core` 标准向量测试**：
-   - 使用 NIST、RFC 与国密标准向量验证 AES、SM4、SM3、SM2、SHA-2、SHA-3、BLAKE3 与 Base64/Hex/Base32。
-   - 覆盖边界与异常场景：空输入、非法密钥/IV 长度、密文单比特篡改导致 AEAD 或 SM2 解密失败、错误公钥验签失败、大文件流式分块摘要与一次性内存摘要逐字节一致。
+   - 使用 NIST、RFC 与国密标准向量验证 AES、SM4、SM3、SM2、Ed25519、ML-KEM、ML-DSA、SLH-DSA、SHA-2、SHA-3、BLAKE3 与 Base64/Hex/Base32。
+   - 覆盖边界与异常场景：空输入、非法密钥/IV 长度、密文单比特篡改导致 AEAD 或 SM2 解密失败、ML-KEM 隐式拒绝与非法密文长度、ML-DSA/SLH-DSA 超 255 字节 Context 拦截、PEM OID 参数集不匹配、错误公钥验签失败、大文件流式分块摘要与一次性内存摘要逐字节一致。
 2. **`cipher-app` UI 集成测试**：
    - 使用 `#[gpui_kit::test]` 验证核心交互流程：侧边栏切换保留状态、哈希模块输入形如文件路径的字符串时严格按文本计算、拖放文件切换至文件态并可清除回退。
 3. **运行期检查**：

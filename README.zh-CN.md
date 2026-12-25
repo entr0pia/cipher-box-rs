@@ -4,7 +4,7 @@
   <p><a href="./README.md">English</a> | 简体中文</p>
 </div>
 
-基于 **Rust** 与 **[GPUI Kit](https://gpui-kit.com/)** 构建的跨平台原生桌面密码学工具箱，支持国际主流密码算法与国密 **SM2 / SM3 / SM4** 算法。
+基于 **Rust** 与 **[GPUI Kit](https://gpui-kit.com/)** 构建的跨平台原生桌面密码学工具箱，支持国际经典算法、国密 **SM2 / SM3 / SM4** 与 NIST 后量子标准 **ML-KEM / ML-DSA / SLH-DSA**。
 
 ## 界面预览
 
@@ -39,8 +39,13 @@
 - 密钥与 IV/Nonce 支持 UTF-8、Hex、Base64 输入及一键密码学安全随机生成；AEAD 模式支持附加认证数据 AAD。
 
 ### 非对称密码
-- **SM2**：支持 Hex 与 PEM 格式密钥对生成；公钥加密与私钥解密支持 **C1C3C2** 默认顺序及 **C1C2C3** 切换；签名与验签支持自定义 **User ID**，默认 `1234567812345678`。
+- 顶部提供分组算法选择器（**经典算法**：`SM2`、`RSA`、`Ed25519`；**后量子标准**：`ML-KEM`、`ML-DSA`、`SLH-DSA`）、按需参数集选择器与能力自适应子标签。
+- **SM2**：支持 PEM 与 Hex 格式密钥对生成；公钥加密与私钥解密支持 **C1C3C2** 默认顺序及 **C1C2C3** 切换；签名与验签支持自定义 **User ID**，默认 `1234567812345678`。
 - **RSA**：支持 **2048 / 3072 / 4096** 位后台异步密钥对生成，支持 PKCS#8 / PKCS#1 PEM 格式；支持 **OAEP-SHA256** / **PKCS1v15** 加解密与 **PSS-SHA256** / **PKCS1v15-SHA256** 签名验签。
+- **Ed25519**：密钥默认 **PEM**（支持 **Base64** / **Hex**），纯 Ed25519 确定性 64 字节签名验签，默认 **Hex**（支持 **Base64**）。
+- **ML-KEM**（FIPS 203）：支持 **ML-KEM-512 / 768 / 1024**，默认 `ML-KEM-768`；配备独立「密钥封装」子标签；密钥默认 **PEM**，密文与 32 字节共享密钥默认 **Base64**（支持 **Hex**）。
+- **ML-DSA**（FIPS 204）：支持 **ML-DSA-44 / 65 / 87**，默认 `ML-DSA-65`，支持最长 255 字节可选 **Context**；密钥默认 **PEM**，签名默认 **Base64**。
+- **SLH-DSA**（FIPS 205）：完整支持 `SHA2` 与 `SHAKE` 全部 12 个参数集（`128s/128f/192s/192f/256s/256f`，默认 `SLH-DSA-SHA2-128f`），支持最长 255 字节可选 **Context**；密钥默认 **PEM**，签名默认 **Base64**。
 
 ### 桌面体验
 - 原生 GPU 加速渲染，左侧可折叠导航切换工具时自动保留各自输入与结果，输入输出区支持自由拖拽分栏。
@@ -89,14 +94,15 @@ cipher-app
 | --- | --- | --- |
 | 执行当前主操作 | `Ctrl + Enter` | `Cmd + Enter` |
 | 互换输入与输出 | `Ctrl + Shift + S` | `Ctrl + Shift + S` |
-| 复制输出 | `Ctrl + Shift + C` | `Ctrl + Shift + C` |
+| 复制输出（密钥封装页复制共享密钥） | `Ctrl + Shift + C` | `Ctrl + Shift + C` |
 | 清空内容 | `Ctrl + Shift + L` | `Ctrl + Shift + L` |
 
 ## 工程结构
 
 - `crates/cipher-core`：纯 Rust 密码学内核，零 UI 依赖，包含 NIST、RFC 与国密标准测试向量。
 - `crates/cipher-app`：基于 `gpui-kit` 的桌面应用。
-- `docs/design-spec.md`：架构与功能规格文档。
+- `docs/specs/architecture.md`：架构与功能规格文档。
+- `docs/specs/ui-ux.md`：桌面端 UI/UX 与交互规范。
 - `AGENTS.md`：面向 AI 编码智能体的工程指南。
 
 ## 许可证

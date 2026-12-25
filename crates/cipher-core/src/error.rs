@@ -23,6 +23,12 @@ pub enum CipherError {
     #[error("signature verification failed")]
     SignatureInvalid,
 
+    #[error("context too long: max {max} bytes, got {actual} bytes")]
+    ContextTooLong { max: usize, actual: usize },
+
+    #[error("invalid ciphertext length: expected {expected} bytes, got {actual} bytes")]
+    InvalidCiphertextLength { expected: usize, actual: usize },
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 

@@ -28,6 +28,10 @@ chacha20poly1305.workspace = true
 # Asymmetric ciphers
 sm2.workspace = true
 rsa.workspace = true
+ed25519-dalek.workspace = true
+ml-kem.workspace = true
+ml-dsa.workspace = true
+slh-dsa.workspace = true
 
 # Hashing and HMAC
 sm3.workspace = true

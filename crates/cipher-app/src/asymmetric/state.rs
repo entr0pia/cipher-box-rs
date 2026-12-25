@@ -1,16 +1,17 @@
 use cipher_core::{
     BytesFormat, CipherError,
     asymmetric::{
-        DEFAULT_SM2_USER_ID, RsaKeyBits, RsaKeyFormat, RsaPadding, RsaSignScheme, Sm2CipherOrder,
-        Sm2KeyFormat,
+        DEFAULT_SM2_USER_ID, MlDsaParam, MlKemParam, RsaKeyBits, RsaKeyFormat, RsaPadding,
+        RsaSignScheme, SlhDsaParam, Sm2CipherOrder, Sm2KeyFormat, StandardKeyFormat,
     },
+    decode_bytes, encode_bytes,
 };
 use gpui_kit::{
-    Entity, Window,
+    App, AppContext as _, Entity, SharedString, Window,
     component::{
         IndexPath,
         input::{InputState, TextareaState},
-        select::{SearchableVec, SelectState},
+        select::{SearchableVec, SelectGroup, SelectItem, SelectState},
     },
 };
 
@@ -19,12 +20,7 @@ use crate::{
     shared::TaskStatus,
 };
 
-pub(super) const SM2_KEY_FORMAT_ITEMS: [&str; 2] = ["Hex", "PEM"];
-pub(super) const SM2_CIPHER_ORDER_ITEMS: [&str; 2] = ["C1C3C2", "C1C2C3"];
-pub(super) const RSA_KEY_BITS_ITEMS: [&str; 3] = ["2048", "3072", "4096"];
-pub(super) const RSA_KEY_FORMAT_ITEMS: [&str; 2] = ["PKCS#8 PEM", "PKCS#1 PEM"];
-pub(super) const RSA_PADDING_ITEMS: [&str; 2] = ["OAEP-SHA256", "PKCS1v15"];
-pub(super) const RSA_SIGN_SCHEME_ITEMS: [&str; 2] = ["PSS-SHA256", "PKCS1v15-SHA256"];
+pub(super) const STANDARD_KEY_FORMAT_ITEMS: [&str; 3] = ["PEM", "Base64", "Hex"];
 pub(super) const ENCODING_FORMAT_ITEMS: [&str; 2] = ["Hex", "Base64"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -32,14 +28,114 @@ pub(super) enum AsymmetricAlgo {
     #[default]
     Sm2,
     Rsa,
+    Ed25519,
+    MlKem,
+    MlDsa,
+    SlhDsa,
 }
 
 impl AsymmetricAlgo {
-    pub(super) fn display_name(self) -> &'static str {
+    pub(super) const ALL: [Self; 6] = [
+        Self::Sm2,
+        Self::Rsa,
+        Self::Ed25519,
+        Self::MlKem,
+        Self::MlDsa,
+        Self::SlhDsa,
+    ];
+
+    pub(super) const fn display_name(self) -> &'static str {
         match self {
             Self::Sm2 => "SM2",
             Self::Rsa => "RSA",
+            Self::Ed25519 => "Ed25519",
+            Self::MlKem => "ML-KEM",
+            Self::MlDsa => "ML-DSA",
+            Self::SlhDsa => "SLH-DSA",
         }
+    }
+
+    pub(super) const fn tabs(self) -> &'static [AsymmetricTab] {
+        match self {
+            Self::Sm2 | Self::Rsa => &[
+                AsymmetricTab::Keys,
+                AsymmetricTab::Crypto,
+                AsymmetricTab::Sign,
+            ],
+            Self::Ed25519 | Self::MlDsa | Self::SlhDsa => {
+                &[AsymmetricTab::Keys, AsymmetricTab::Sign]
+            }
+            Self::MlKem => &[AsymmetricTab::Keys, AsymmetricTab::Kem],
+        }
+    }
+
+    pub(super) const fn is_pqc(self) -> bool {
+        matches!(self, Self::MlKem | Self::MlDsa | Self::SlhDsa)
+    }
+
+    pub(super) const fn has_params(self) -> bool {
+        self.is_pqc()
+    }
+
+    pub(super) const fn default_sig_format(self) -> BytesFormat {
+        if self.is_pqc() {
+            BytesFormat::Base64
+        } else {
+            BytesFormat::Hex
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct AlgoSelectItem {
+    pub(super) algo: AsymmetricAlgo,
+}
+
+impl SelectItem for AlgoSelectItem {
+    type Value = AsymmetricAlgo;
+    fn title(&self) -> SharedString {
+        self.algo.display_name().into()
+    }
+    fn value(&self) -> &Self::Value {
+        &self.algo
+    }
+}
+
+pub(super) fn build_algo_select_items(
+    locale: Locale,
+) -> SearchableVec<SelectGroup<AlgoSelectItem>> {
+    let s = i18n::strings(locale);
+    let classic = [
+        AsymmetricAlgo::Sm2,
+        AsymmetricAlgo::Rsa,
+        AsymmetricAlgo::Ed25519,
+    ]
+    .map(|algo| AlgoSelectItem { algo });
+    let pqc = [
+        AsymmetricAlgo::MlKem,
+        AsymmetricAlgo::MlDsa,
+        AsymmetricAlgo::SlhDsa,
+    ]
+    .map(|algo| AlgoSelectItem { algo });
+    SearchableVec::new(vec![
+        SelectGroup::new(s.asymmetric.group_classic).items(classic),
+        SelectGroup::new(s.asymmetric.group_pqc).items(pqc),
+    ])
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ParamSelectItem<T: Copy + PartialEq + 'static> {
+    pub(super) value: T,
+    pub(super) label: &'static str,
+}
+
+impl<T: Copy + PartialEq + 'static> SelectItem for ParamSelectItem<T> {
+    type Value = T;
+    fn title(&self) -> SharedString {
+        self.label.into()
+    }
+    fn value(&self) -> &Self::Value {
+        &self.value
     }
 }
 
@@ -49,23 +145,16 @@ pub(super) enum AsymmetricTab {
     Keys,
     Crypto,
     Sign,
+    Kem,
 }
 
 impl AsymmetricTab {
-    pub(super) fn index(self) -> usize {
-        match self {
-            Self::Keys => 0,
-            Self::Crypto => 1,
-            Self::Sign => 2,
-        }
+    pub(super) fn index_in(self, algo: AsymmetricAlgo) -> usize {
+        algo.tabs().iter().position(|&t| t == self).unwrap_or(0)
     }
 
-    pub(super) fn from_index(index: usize) -> Self {
-        match index {
-            1 => Self::Crypto,
-            2 => Self::Sign,
-            _ => Self::Keys,
-        }
+    pub(super) fn from_index_in(algo: AsymmetricAlgo, index: usize) -> Self {
+        algo.tabs().get(index).copied().unwrap_or(Self::Keys)
     }
 
     pub(super) fn display_name(self, locale: Locale) -> &'static str {
@@ -74,6 +163,7 @@ impl AsymmetricTab {
             Self::Keys => s.asymmetric.tab_keys,
             Self::Crypto => s.asymmetric.tab_crypto,
             Self::Sign => s.asymmetric.tab_sign,
+            Self::Kem => s.asymmetric.tab_kem,
         }
     }
 }
@@ -86,6 +176,8 @@ pub(super) enum AsymmetricError {
     InvalidKeyFormat,
     AuthenticationFailed,
     SignatureInvalid,
+    ContextTooLong,
+    InvalidCiphertextLength,
     Algorithm(String),
     Other(String),
 }
@@ -97,6 +189,8 @@ impl AsymmetricError {
             CipherError::InvalidKeyFormat => Self::InvalidKeyFormat,
             CipherError::AuthenticationFailed => Self::AuthenticationFailed,
             CipherError::SignatureInvalid => Self::SignatureInvalid,
+            CipherError::ContextTooLong { .. } => Self::ContextTooLong,
+            CipherError::InvalidCiphertextLength { .. } => Self::InvalidCiphertextLength,
             CipherError::AlgorithmError(msg) => Self::Algorithm(msg.clone()),
             other => Self::Other(other.to_string()),
         }
@@ -111,6 +205,8 @@ impl AsymmetricError {
             Self::InvalidKeyFormat => s.errors.invalid_key_format.to_string(),
             Self::AuthenticationFailed => s.errors.auth_failed_asymmetric.to_string(),
             Self::SignatureInvalid => s.errors.signature_invalid.to_string(),
+            Self::ContextTooLong => s.errors.err_context_too_long.to_string(),
+            Self::InvalidCiphertextLength => s.errors.err_ciphertext_length.to_string(),
             Self::Algorithm(msg) => i18n::error_detail(locale, msg),
             Self::Other(msg) => msg.clone(),
         }
@@ -124,22 +220,6 @@ pub(super) enum AsymmetricCryptoOp {
     Decrypt,
 }
 
-impl AsymmetricCryptoOp {
-    pub(super) fn index(self) -> usize {
-        match self {
-            Self::Encrypt => 0,
-            Self::Decrypt => 1,
-        }
-    }
-
-    pub(super) fn from_index(index: usize) -> Self {
-        match index {
-            1 => Self::Decrypt,
-            _ => Self::Encrypt,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum AsymmetricSignOp {
     #[default]
@@ -147,21 +227,27 @@ pub(super) enum AsymmetricSignOp {
     Verify,
 }
 
-impl AsymmetricSignOp {
-    pub(super) fn index(self) -> usize {
-        match self {
-            Self::Sign => 0,
-            Self::Verify => 1,
-        }
-    }
-
-    pub(super) fn from_index(index: usize) -> Self {
-        match index {
-            1 => Self::Verify,
-            _ => Self::Sign,
-        }
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum AsymmetricKemOp {
+    #[default]
+    Encapsulate,
+    Decapsulate,
 }
+
+macro_rules! impl_binary_op {
+    ($($ty:ty => ($a:ident, $b:ident)),+ $(,)?) => {$(
+        impl $ty {
+            pub(super) fn index(self) -> usize { usize::from(matches!(self, Self::$b)) }
+            pub(super) fn from_index(ix: usize) -> Self { if ix == 1 { Self::$b } else { Self::$a } }
+        }
+    )+};
+}
+
+impl_binary_op!(
+    AsymmetricCryptoOp => (Encrypt, Decrypt),
+    AsymmetricSignOp => (Sign, Verify),
+    AsymmetricKemOp => (Encapsulate, Decapsulate),
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum VerifyResult {
@@ -169,113 +255,157 @@ pub(super) enum VerifyResult {
     Failed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ByteDisplayMode {
+    Utf8,
+    Encoded(BytesFormat),
+    Key(Option<BytesFormat>),
+}
+
+/// Zero-allocation byte-length estimator for pane headers (safe for large SLH-DSA signatures).
+pub(super) fn estimate_display_bytes(text: &str, mode: ByteDisplayMode) -> usize {
+    match mode {
+        ByteDisplayMode::Utf8 => text.len(),
+        ByteDisplayMode::Encoded(fmt) => estimate_encoded_bytes(text, fmt),
+        ByteDisplayMode::Key(hint) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return 0;
+            }
+            if trimmed.contains("-----BEGIN") {
+                let body = trimmed
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.starts_with("-----"))
+                    .flat_map(str::bytes);
+                return estimate_base64_iter(body);
+            }
+            if let Some(fmt) = hint {
+                return estimate_encoded_bytes(trimmed, fmt);
+            }
+            let (mut n, mut hex) = (0usize, true);
+            for b in trimmed.bytes().filter(|b| !b.is_ascii_whitespace()) {
+                n += 1;
+                hex &= b.is_ascii_hexdigit();
+            }
+            if hex && n.is_multiple_of(2) {
+                n / 2
+            } else {
+                estimate_base64_iter(trimmed.bytes())
+            }
+        }
+    }
+}
+
+fn estimate_encoded_bytes(text: &str, fmt: BytesFormat) -> usize {
+    match fmt {
+        BytesFormat::Hex | BytesFormat::HexUpper => {
+            text.bytes().filter(|b| !b.is_ascii_whitespace()).count() / 2
+        }
+        BytesFormat::Base64 | BytesFormat::Base64Url => estimate_base64_iter(text.bytes()),
+        BytesFormat::Utf8 => text.len(),
+    }
+}
+
+fn estimate_base64_iter(bytes: impl Iterator<Item = u8>) -> usize {
+    let (mut len, mut pad) = (0usize, 0usize);
+    for b in bytes.filter(|b| !b.is_ascii_whitespace()) {
+        len += 1;
+        pad = if b == b'=' { (pad + 1).min(2) } else { 0 };
+    }
+    ((len * 3) / 4).saturating_sub(pad)
+}
+
+pub(super) fn reencode_in_place(text: &str, from: BytesFormat, to: BytesFormat) -> Option<String> {
+    if from == to || text.trim().is_empty() {
+        return None;
+    }
+    Some(encode_bytes(&decode_bytes(text, from).ok()?, to))
+}
+
+fn format_index(fmt: BytesFormat) -> IndexPath {
+    IndexPath::default().row(usize::from(matches!(fmt, BytesFormat::Base64)))
+}
+
 pub(super) struct AlgoBuffers {
+    pub(super) active_tab: AsymmetricTab,
     pub(super) pub_key: Entity<TextareaState>,
     pub(super) priv_key: Entity<TextareaState>,
     pub(super) crypto_in: Entity<TextareaState>,
     pub(super) crypto_out: Entity<TextareaState>,
     pub(super) sign_msg: Entity<TextareaState>,
     pub(super) sig_out: Entity<TextareaState>,
+    pub(super) kem_ct: Entity<TextareaState>,
+    pub(super) kem_ss: Entity<TextareaState>,
     pub(super) cipher_format: BytesFormat,
     pub(super) sig_format: BytesFormat,
+    pub(super) kem_format: BytesFormat,
     pub(super) cipher_fmt_select: Entity<SelectState<SearchableVec<&'static str>>>,
     pub(super) sig_fmt_select: Entity<SelectState<SearchableVec<&'static str>>>,
+    pub(super) kem_fmt_select: Entity<SelectState<SearchableVec<&'static str>>>,
     pub(super) crypto_op: AsymmetricCryptoOp,
     pub(super) sign_op: AsymmetricSignOp,
+    pub(super) kem_op: AsymmetricKemOp,
     pub(super) verify_result: Option<VerifyResult>,
     pub(super) error: Option<AsymmetricError>,
     pub(super) keygen_status: TaskStatus,
     pub(super) keygen_revision: u64,
+    pub(super) op_status: TaskStatus,
+    pub(super) op_revision: u64,
 }
 
 impl AlgoBuffers {
-    pub(super) fn new(window: &mut Window, locale: Locale, cx: &mut impl AppContextCompat) -> Self {
-        let s = i18n::strings(locale);
-        let pub_key = cx.new_entity(|cx| {
-            TextareaState::new(window, cx)
-                .rows(10)
-                .placeholder(s.asymmetric.public_key_placeholder)
-        });
-        let priv_key = cx.new_entity(|cx| {
-            TextareaState::new(window, cx)
-                .rows(10)
-                .placeholder(s.asymmetric.private_key_placeholder)
-        });
-        let crypto_in = cx.new_entity(|cx| {
-            TextareaState::new(window, cx)
-                .rows(10)
-                .placeholder(s.asymmetric.crypto_input_placeholder)
-        });
-        let crypto_out = cx.new_entity(|cx| TextareaState::new(window, cx).rows(10));
-        let sign_msg = cx.new_entity(|cx| {
-            TextareaState::new(window, cx)
-                .rows(10)
-                .placeholder(s.asymmetric.sign_message_placeholder)
-        });
-        let sig_out = cx.new_entity(|cx| {
-            TextareaState::new(window, cx)
-                .rows(10)
-                .placeholder(s.asymmetric.signature_placeholder)
-        });
-        let cipher_fmt_select = cx.new_entity(|cx| {
-            SelectState::new(
-                SearchableVec::new(ENCODING_FORMAT_ITEMS.to_vec()),
-                Some(IndexPath::default()),
-                window,
-                cx,
-            )
-        });
-        let sig_fmt_select = cx.new_entity(|cx| {
-            SelectState::new(
-                SearchableVec::new(ENCODING_FORMAT_ITEMS.to_vec()),
-                Some(IndexPath::default()),
-                window,
-                cx,
-            )
-        });
-
+    pub(super) fn new(
+        algo: AsymmetricAlgo,
+        window: &mut Window,
+        loc: Locale,
+        cx: &mut App,
+    ) -> Self {
+        let a = i18n::strings(loc).asymmetric;
+        let sig_fmt = algo.default_sig_format();
+        let kem_fmt = BytesFormat::Base64;
+        let enc = &ENCODING_FORMAT_ITEMS;
         Self {
-            pub_key,
-            priv_key,
-            crypto_in,
-            crypto_out,
-            sign_msg,
-            sig_out,
+            active_tab: AsymmetricTab::Keys,
+            pub_key: new_textarea(window, a.public_key_placeholder, cx),
+            priv_key: new_textarea(window, a.private_key_placeholder, cx),
+            crypto_in: new_textarea(window, a.crypto_input_placeholder, cx),
+            crypto_out: new_textarea(window, "", cx),
+            sign_msg: new_textarea(window, a.sign_message_placeholder, cx),
+            sig_out: new_textarea(window, a.signature_placeholder, cx),
+            kem_ct: new_textarea(window, a.ciphertext_placeholder, cx),
+            kem_ss: new_textarea(window, a.shared_secret_placeholder, cx),
             cipher_format: BytesFormat::Hex,
-            sig_format: BytesFormat::Hex,
-            cipher_fmt_select,
-            sig_fmt_select,
+            sig_format: sig_fmt,
+            kem_format: kem_fmt,
+            cipher_fmt_select: new_str_select(enc, IndexPath::default(), window, cx),
+            sig_fmt_select: new_str_select(enc, format_index(sig_fmt), window, cx),
+            kem_fmt_select: new_str_select(enc, format_index(kem_fmt), window, cx),
             crypto_op: AsymmetricCryptoOp::Encrypt,
             sign_op: AsymmetricSignOp::Sign,
+            kem_op: AsymmetricKemOp::Encapsulate,
             verify_result: None,
             error: None,
             keygen_status: TaskStatus::Idle,
             keygen_revision: 0,
+            op_status: TaskStatus::Idle,
+            op_revision: 0,
         }
     }
 
-    pub(super) fn sync_locale(
-        &self,
-        locale: Locale,
-        window: &mut Window,
-        cx: &mut impl AppContextCompat,
-    ) {
-        let s = i18n::strings(locale);
-        cx.update_entity(&self.pub_key, |state, cx| {
-            state.set_placeholder(s.asymmetric.public_key_placeholder, window, cx);
-        });
-        cx.update_entity(&self.priv_key, |state, cx| {
-            state.set_placeholder(s.asymmetric.private_key_placeholder, window, cx);
-        });
-        cx.update_entity(&self.crypto_in, |state, cx| {
-            state.set_placeholder(s.asymmetric.crypto_input_placeholder, window, cx);
-        });
-        cx.update_entity(&self.sign_msg, |state, cx| {
-            state.set_placeholder(s.asymmetric.sign_message_placeholder, window, cx);
-        });
-        cx.update_entity(&self.sig_out, |state, cx| {
-            state.set_placeholder(s.asymmetric.signature_placeholder, window, cx);
-        });
+    pub(super) fn sync_locale(&self, locale: Locale, window: &mut Window, cx: &mut App) {
+        let a = i18n::strings(locale).asymmetric;
+        for (entity, ph) in [
+            (&self.pub_key, a.public_key_placeholder),
+            (&self.priv_key, a.private_key_placeholder),
+            (&self.crypto_in, a.crypto_input_placeholder),
+            (&self.sign_msg, a.sign_message_placeholder),
+            (&self.sig_out, a.signature_placeholder),
+            (&self.kem_ct, a.ciphertext_placeholder),
+            (&self.kem_ss, a.shared_secret_placeholder),
+        ] {
+            entity.update(cx, |s, cx| s.set_placeholder(ph, window, cx));
+        }
     }
 
     pub(super) fn begin_keygen(&mut self) -> u64 {
@@ -285,8 +415,49 @@ impl AlgoBuffers {
         self.keygen_revision
     }
 
-    pub(super) fn is_current_keygen(&self, revision: u64) -> bool {
-        self.keygen_revision == revision
+    pub(super) fn begin_op(&mut self) -> u64 {
+        self.op_revision = self.op_revision.wrapping_add(1);
+        self.op_status = TaskStatus::Running;
+        self.error = None;
+        self.op_revision
+    }
+
+    pub(super) fn invalidate_op(&mut self) {
+        self.op_revision = self.op_revision.wrapping_add(1);
+        self.op_status = TaskStatus::Idle;
+    }
+
+    pub(super) fn fail_op(&mut self, err: &CipherError, locale: Locale) {
+        let err = AsymmetricError::from_cipher_error(err);
+        self.op_status = TaskStatus::Failed(err.message(locale));
+        self.error = Some(err);
+    }
+
+    pub(super) fn fail_keygen(&mut self, err: &CipherError, locale: Locale) {
+        let err = AsymmetricError::from_cipher_error(err);
+        self.keygen_status = TaskStatus::Failed(err.message(locale));
+        self.error = Some(err);
+    }
+
+    pub(super) fn has_failed_status(&self) -> bool {
+        matches!(
+            (&self.keygen_status, &self.op_status),
+            (TaskStatus::Failed(_), _) | (_, TaskStatus::Failed(_))
+        )
+    }
+
+    pub(super) fn clear_error(&mut self) {
+        self.error = None;
+        self.clear_failed_statuses();
+    }
+
+    pub(super) fn clear_failed_statuses(&mut self) {
+        if matches!(self.keygen_status, TaskStatus::Failed(_)) {
+            self.keygen_status = TaskStatus::Idle;
+        }
+        if matches!(self.op_status, TaskStatus::Failed(_)) {
+            self.op_status = TaskStatus::Idle;
+        }
     }
 }
 
@@ -300,38 +471,24 @@ pub(super) struct Sm2State {
 }
 
 impl Sm2State {
-    pub(super) fn new(window: &mut Window, locale: Locale, cx: &mut impl AppContextCompat) -> Self {
-        let s = i18n::strings(locale);
-        let common = AlgoBuffers::new(window, locale, cx);
-        let user_id_input = cx.new_entity(|cx| {
-            InputState::new(window, cx)
-                .placeholder(s.asymmetric.user_id_placeholder)
-                .default_value(DEFAULT_SM2_USER_ID)
-        });
-        let key_fmt_select = cx.new_entity(|cx| {
-            SelectState::new(
-                SearchableVec::new(SM2_KEY_FORMAT_ITEMS.to_vec()),
-                Some(IndexPath::default()),
-                window,
-                cx,
-            )
-        });
-        let cipher_order_select = cx.new_entity(|cx| {
-            SelectState::new(
-                SearchableVec::new(SM2_CIPHER_ORDER_ITEMS.to_vec()),
-                Some(IndexPath::default()),
-                window,
-                cx,
-            )
-        });
-
+    pub(super) fn new(window: &mut Window, locale: Locale, cx: &mut App) -> Self {
+        let ph = i18n::strings(locale).asymmetric.user_id_placeholder;
         Self {
-            common,
+            common: AlgoBuffers::new(AsymmetricAlgo::Sm2, window, locale, cx),
             key_format: Sm2KeyFormat::Hex,
             cipher_order: Sm2CipherOrder::C1C3C2,
-            user_id_input,
-            key_fmt_select,
-            cipher_order_select,
+            user_id_input: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(ph)
+                    .default_value(DEFAULT_SM2_USER_ID)
+            }),
+            key_fmt_select: new_str_select(&["Hex", "PEM"], IndexPath::default(), window, cx),
+            cipher_order_select: new_str_select(
+                &["C1C3C2", "C1C2C3"],
+                IndexPath::default(),
+                window,
+                cx,
+            ),
         }
     }
 }
@@ -349,132 +506,171 @@ pub(super) struct RsaState {
 }
 
 impl RsaState {
-    pub(super) fn new(window: &mut Window, locale: Locale, cx: &mut impl AppContextCompat) -> Self {
-        let common = AlgoBuffers::new(window, locale, cx);
-        let bits_select = cx.new_entity(|cx| {
-            SelectState::new(
-                SearchableVec::new(RSA_KEY_BITS_ITEMS.to_vec()),
-                Some(IndexPath::default()),
-                window,
-                cx,
-            )
-        });
-        let key_fmt_select = cx.new_entity(|cx| {
-            SelectState::new(
-                SearchableVec::new(RSA_KEY_FORMAT_ITEMS.to_vec()),
-                Some(IndexPath::default()),
-                window,
-                cx,
-            )
-        });
-        let padding_select = cx.new_entity(|cx| {
-            SelectState::new(
-                SearchableVec::new(RSA_PADDING_ITEMS.to_vec()),
-                Some(IndexPath::default()),
-                window,
-                cx,
-            )
-        });
-        let sign_scheme_select = cx.new_entity(|cx| {
-            SelectState::new(
-                SearchableVec::new(RSA_SIGN_SCHEME_ITEMS.to_vec()),
-                Some(IndexPath::default()),
-                window,
-                cx,
-            )
-        });
-
+    pub(super) fn new(window: &mut Window, locale: Locale, cx: &mut App) -> Self {
+        let ix = IndexPath::default();
         Self {
-            common,
+            common: AlgoBuffers::new(AsymmetricAlgo::Rsa, window, locale, cx),
             key_bits: RsaKeyBits::Bits2048,
             key_format: RsaKeyFormat::Pkcs8Pem,
             padding: RsaPadding::OaepSha256,
             sign_scheme: RsaSignScheme::PssSha256,
-            bits_select,
-            key_fmt_select,
-            padding_select,
-            sign_scheme_select,
+            bits_select: new_str_select(&["2048", "3072", "4096"], ix, window, cx),
+            key_fmt_select: new_str_select(&["PKCS#8 PEM", "PKCS#1 PEM"], ix, window, cx),
+            padding_select: new_str_select(&["OAEP-SHA256", "PKCS1v15"], ix, window, cx),
+            sign_scheme_select: new_str_select(&["PSS-SHA256", "PKCS1v15-SHA256"], ix, window, cx),
         }
     }
 }
 
-pub(super) trait AppContextCompat {
-    fn new_entity<T: 'static>(
-        &mut self,
-        build: impl FnOnce(&mut gpui_kit::Context<T>) -> T,
-    ) -> Entity<T>;
-
-    fn update_entity<T: 'static>(
-        &mut self,
-        entity: &Entity<T>,
-        update: impl FnOnce(&mut T, &mut gpui_kit::Context<T>),
-    );
+pub(super) struct Ed25519State {
+    pub(super) common: AlgoBuffers,
+    pub(super) key_format: StandardKeyFormat,
+    pub(super) key_fmt_select: Entity<SelectState<SearchableVec<&'static str>>>,
 }
 
-impl<C: gpui_kit::AppContext> AppContextCompat for C {
-    fn new_entity<T: 'static>(
-        &mut self,
-        build: impl FnOnce(&mut gpui_kit::Context<T>) -> T,
-    ) -> Entity<T> {
-        self.new(build)
-    }
-
-    fn update_entity<T: 'static>(
-        &mut self,
-        entity: &Entity<T>,
-        update: impl FnOnce(&mut T, &mut gpui_kit::Context<T>),
-    ) {
-        entity.update(self, update);
+impl Ed25519State {
+    pub(super) fn new(window: &mut Window, locale: Locale, cx: &mut App) -> Self {
+        Self {
+            common: AlgoBuffers::new(AsymmetricAlgo::Ed25519, window, locale, cx),
+            key_format: StandardKeyFormat::Pem,
+            key_fmt_select: new_str_select(
+                &STANDARD_KEY_FORMAT_ITEMS,
+                IndexPath::default(),
+                window,
+                cx,
+            ),
+        }
     }
 }
 
-pub(super) fn parse_sm2_key_format(label: &str) -> Option<Sm2KeyFormat> {
-    match label {
-        "Hex" => Some(Sm2KeyFormat::Hex),
-        "PEM" => Some(Sm2KeyFormat::Pem),
-        _ => None,
+pub(super) struct MlKemState {
+    pub(super) common: AlgoBuffers,
+    pub(super) param: MlKemParam,
+    pub(super) key_format: StandardKeyFormat,
+    pub(super) param_select: Entity<SelectState<SearchableVec<ParamSelectItem<MlKemParam>>>>,
+    pub(super) key_fmt_select: Entity<SelectState<SearchableVec<&'static str>>>,
+}
+
+impl MlKemState {
+    pub(super) fn new(window: &mut Window, locale: Locale, cx: &mut App) -> Self {
+        let param = MlKemParam::default();
+        Self {
+            common: AlgoBuffers::new(AsymmetricAlgo::MlKem, window, locale, cx),
+            param,
+            key_format: StandardKeyFormat::Pem,
+            param_select: new_param_select(
+                MlKemParam::ALL,
+                param,
+                MlKemParam::display_name,
+                window,
+                cx,
+            ),
+            key_fmt_select: new_str_select(
+                &STANDARD_KEY_FORMAT_ITEMS,
+                IndexPath::default(),
+                window,
+                cx,
+            ),
+        }
     }
 }
 
-pub(super) fn parse_sm2_cipher_order(label: &str) -> Option<Sm2CipherOrder> {
-    match label {
-        "C1C3C2" => Some(Sm2CipherOrder::C1C3C2),
-        "C1C2C3" => Some(Sm2CipherOrder::C1C2C3),
-        _ => None,
+pub(super) struct PqcSignState<P: Copy + PartialEq + 'static> {
+    pub(super) common: AlgoBuffers,
+    pub(super) param: P,
+    pub(super) key_format: StandardKeyFormat,
+    pub(super) context_input: Entity<InputState>,
+    pub(super) param_select: Entity<SelectState<SearchableVec<ParamSelectItem<P>>>>,
+    pub(super) key_fmt_select: Entity<SelectState<SearchableVec<&'static str>>>,
+}
+
+pub(super) type MlDsaState = PqcSignState<MlDsaParam>;
+pub(super) type SlhDsaState = PqcSignState<SlhDsaParam>;
+
+impl<P: Copy + PartialEq + 'static> PqcSignState<P> {
+    pub(super) fn new(
+        algo: AsymmetricAlgo,
+        all: &[P],
+        param: P,
+        label_fn: fn(P) -> &'static str,
+        window: &mut Window,
+        locale: Locale,
+        cx: &mut App,
+    ) -> Self {
+        let ph = i18n::strings(locale).asymmetric.context_placeholder;
+        Self {
+            common: AlgoBuffers::new(algo, window, locale, cx),
+            param,
+            key_format: StandardKeyFormat::Pem,
+            context_input: cx.new(|cx| InputState::new(window, cx).placeholder(ph)),
+            param_select: new_param_select(all, param, label_fn, window, cx),
+            key_fmt_select: new_str_select(
+                &STANDARD_KEY_FORMAT_ITEMS,
+                IndexPath::default(),
+                window,
+                cx,
+            ),
+        }
     }
 }
 
-pub(super) fn parse_rsa_key_bits(label: &str) -> Option<RsaKeyBits> {
-    match label {
-        "2048" => Some(RsaKeyBits::Bits2048),
-        "3072" => Some(RsaKeyBits::Bits3072),
-        "4096" => Some(RsaKeyBits::Bits4096),
-        _ => None,
-    }
+pub(super) fn slh_dsa_short_label(param: SlhDsaParam) -> &'static str {
+    let name = param.display_name();
+    name.strip_prefix("SLH-DSA-").unwrap_or(name)
 }
 
-pub(super) fn parse_rsa_key_format(label: &str) -> Option<RsaKeyFormat> {
-    match label {
-        "PKCS#8 PEM" => Some(RsaKeyFormat::Pkcs8Pem),
-        "PKCS#1 PEM" => Some(RsaKeyFormat::Pkcs1Pem),
-        _ => None,
-    }
+fn new_textarea(window: &mut Window, ph: &'static str, cx: &mut App) -> Entity<TextareaState> {
+    cx.new(|cx| TextareaState::new(window, cx).rows(10).placeholder(ph))
 }
 
-pub(super) fn parse_rsa_padding(label: &str) -> Option<RsaPadding> {
-    match label {
-        "OAEP-SHA256" => Some(RsaPadding::OaepSha256),
-        "PKCS1v15" => Some(RsaPadding::Pkcs1v15),
-        _ => None,
-    }
+fn new_str_select(
+    items: &[&'static str],
+    selected: IndexPath,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<SelectState<SearchableVec<&'static str>>> {
+    cx.new(|cx| {
+        SelectState::new(
+            SearchableVec::new(items.to_vec()),
+            Some(selected),
+            window,
+            cx,
+        )
+    })
 }
 
-pub(super) fn parse_rsa_sign_scheme(label: &str) -> Option<RsaSignScheme> {
-    match label {
-        "PSS-SHA256" => Some(RsaSignScheme::PssSha256),
-        "PKCS1v15-SHA256" => Some(RsaSignScheme::Pkcs1v15Sha256),
-        _ => None,
-    }
+fn new_param_select<T: Copy + PartialEq + 'static>(
+    all: &[T],
+    default: T,
+    label_fn: fn(T) -> &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<SelectState<SearchableVec<ParamSelectItem<T>>>> {
+    let items = all
+        .iter()
+        .copied()
+        .map(|v| ParamSelectItem {
+            value: v,
+            label: label_fn(v),
+        })
+        .collect::<Vec<_>>();
+    let row = all.iter().position(|&v| v == default).unwrap_or(0);
+    cx.new(|cx| {
+        SelectState::new(
+            SearchableVec::new(items),
+            Some(IndexPath::default().row(row)),
+            window,
+            cx,
+        )
+    })
+}
+
+pub(super) fn parse_by_display<T: Copy>(
+    all: &[T],
+    label: &str,
+    name: fn(T) -> &'static str,
+) -> Option<T> {
+    all.iter().copied().find(|&item| name(item) == label)
 }
 
 pub(super) fn parse_binary_format(label: &str) -> Option<BytesFormat> {

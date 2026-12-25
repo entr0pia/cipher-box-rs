@@ -23,6 +23,32 @@ impl KeyPair {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum StandardKeyFormat {
+    #[default]
+    Pem,
+    Base64,
+    Hex,
+}
+
+impl StandardKeyFormat {
+    pub const ALL: &'static [Self] = &[Self::Pem, Self::Base64, Self::Hex];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Pem => "PEM",
+            Self::Base64 => "Base64",
+            Self::Hex => "Hex",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct KemEncapsulation {
+    pub ciphertext: Vec<u8>,
+    pub shared_secret: SecretBytes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Sm2KeyFormat {
     #[default]
     Pem,

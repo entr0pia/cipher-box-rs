@@ -4,7 +4,7 @@
   <p>English | <a href="./README.zh-CN.md">简体中文</a></p>
 </div>
 
-A fast, native, cross-platform desktop cryptography toolbox built with **Rust** and **[GPUI Kit](https://gpui-kit.com/)**, supporting international cryptographic standards alongside Chinese commercial cryptography (**SM2**, **SM3**, **SM4**).
+A fast, native, cross-platform desktop cryptography toolbox built with **Rust** and **[GPUI Kit](https://gpui-kit.com/)**, supporting classic international standards, Chinese commercial cryptography (**SM2**, **SM3**, **SM4**), and NIST post-quantum standards (**ML-KEM**, **ML-DSA**, **SLH-DSA**).
 
 ## Screenshots
 
@@ -40,8 +40,13 @@ A fast, native, cross-platform desktop cryptography toolbox built with **Rust** 
 - Key and IV/Nonce input in UTF-8, Hex, or Base64 with one-click cryptographically secure random generation, plus optional **AAD** for AEAD modes.
 
 ### Asymmetric Cryptography
-- **SM2**: Key pair generation (Hex / PEM), public-key encryption & private-key decryption with **C1C3C2** (default) or **C1C2C3** order, and signing/verification with customizable **User ID** (default `1234567812345678`).
+- Grouped algorithm selector separating **Classic** (`SM2`, `RSA`, `Ed25519`) and **Post-Quantum** (`ML-KEM`, `ML-DSA`, `SLH-DSA`) algorithms, with on-demand parameter set selection and capability-adaptive tabs.
+- **SM2**: Key pair generation (PEM / Hex), public-key encryption & private-key decryption with **C1C3C2** (default) or **C1C2C3** order, and signing/verification with customizable **User ID** (default `1234567812345678`).
 - **RSA**: Asynchronous **2048 / 3072 / 4096-bit** key pair generation (PKCS#8 / PKCS#1 PEM), **OAEP-SHA256** and **PKCS1v15** encryption/decryption, and **PSS-SHA256** / **PKCS1v15-SHA256** signing and verification.
+- **Ed25519**: Key pair generation (**PEM** default, also **Base64** / **Hex**) and deterministic 64-byte signing/verification (**Hex** default, also **Base64**).
+- **ML-KEM** (FIPS 203): **ML-KEM-512 / 768 / 1024** (default `ML-KEM-768`) with a dedicated **Key Encapsulation** tab; keys default to **PEM** (**Base64** / **Hex** supported), ciphertext and 32-byte shared secret default to **Base64** (**Hex** supported).
+- **ML-DSA** (FIPS 204): **ML-DSA-44 / 65 / 87** (default `ML-DSA-65`) with optional **Context** (up to 255 bytes); keys default to **PEM**, signatures default to **Base64**.
+- **SLH-DSA** (FIPS 205): All 12 **SHA2** and **SHAKE** parameter sets (`128s/128f/192s/192f/256s/256f`, default `SLH-DSA-SHA2-128f`) with optional **Context** (up to 255 bytes); keys default to **PEM**, signatures default to **Base64**.
 
 ### Desktop Experience
 - Native GPU-accelerated UI with collapsible sidebar that preserves state across tools and resizable input/output panes.
@@ -90,14 +95,15 @@ cipher-app
 | --- | --- | --- |
 | Execute primary action | `Ctrl + Enter` | `Cmd + Enter` |
 | Swap input and output | `Ctrl + Shift + S` | `Ctrl + Shift + S` |
-| Copy output | `Ctrl + Shift + C` | `Ctrl + Shift + C` |
+| Copy output (shared secret on KEM tab) | `Ctrl + Shift + C` | `Ctrl + Shift + C` |
 | Clear all | `Ctrl + Shift + L` | `Ctrl + Shift + L` |
 
 ## Workspace Layout
 
 - `crates/cipher-core` — Pure Rust cryptography library (zero UI dependencies) with NIST, RFC, and GM/T standard test vectors.
 - `crates/cipher-app` — Desktop application built with `gpui-kit`.
-- `docs/design-spec.md` — Architecture and functional design specification.
+- `docs/specs/architecture.md` — Architecture and functional design specification.
+- `docs/specs/ui-ux.md` — Desktop UI/UX and interaction specification.
 - `AGENTS.md` — Developer and coding-agent reference.
 
 ## License

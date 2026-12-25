@@ -765,3 +765,874 @@ async fn app_assets_embeds_brand_logo(_cx: &mut TestAppContext) {
         .expect("brand logo bytes present");
     assert!(data.starts_with(b"\x89PNG\r\n\x1a\n"));
 }
+
+const SELECT_ALL_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-a"
+} else {
+    "ctrl-a"
+};
+
+fn select_step(window: &mut Window, select_id: &'static str, delta: isize, cx: &mut App) {
+    window.click(select_id, cx);
+    let key = if delta >= 0 { "down" } else { "up" };
+    for _ in 0..delta.unsigned_abs() {
+        window.press(key, cx);
+    }
+    window.press("enter", cx);
+}
+
+fn asym_tab_count(window: &Window) -> usize {
+    window
+        .elements()
+        .into_iter()
+        .filter(|el| {
+            let path = el.path();
+            path.iter()
+                .any(|id| matches!(id, ElementId::Name(name) if name.as_ref() == "asym-tabs"))
+                && matches!(path.last(), Some(ElementId::Integer(_)))
+        })
+        .count()
+}
+
+fn tab_bar_has_label(window: &Window, bar_id: &str, label: &str) -> bool {
+    let tab_bounds: Vec<_> = window
+        .elements()
+        .into_iter()
+        .filter(|el| {
+            let path = el.path();
+            path.iter()
+                .any(|id| matches!(id, ElementId::Name(name) if name.as_ref() == bar_id))
+                && matches!(path.last(), Some(ElementId::Integer(_)))
+        })
+        .map(|el| el.bounds())
+        .collect();
+    window.find_all_by_label(label).into_iter().any(|el| {
+        let center = el.bounds().center();
+        tab_bounds.iter().any(|b| b.contains(&center))
+    })
+}
+
+fn replace_input_in_pane(window: &mut Window, pane_id: &str, value: &str, cx: &mut App) {
+    let input = find_input_in_pane(window, pane_id);
+    click_snapshot(window, &input, cx);
+    window.press(SELECT_ALL_KEY, cx);
+    window.press("backspace", cx);
+    if !value.is_empty() {
+        window.input(value, cx);
+    }
+}
+
+fn replace_single_line_input(
+    window: &mut Window,
+    input_id: &'static str,
+    value: &str,
+    cx: &mut App,
+) {
+    let input = find_input_in_pane(window, input_id);
+    click_snapshot(window, &input, cx);
+    window.press(SELECT_ALL_KEY, cx);
+    window.press("backspace", cx);
+    if !value.is_empty() {
+        window.input(value, cx);
+    }
+    window.render_frame(cx);
+    assert_eq!(
+        find_input_in_pane(window, input_id).value(),
+        Some(value),
+        "failed to replace value of {input_id:?}"
+    );
+}
+
+fn tamper_base64_char(b64: &str) -> String {
+    let mut chars: Vec<char> = b64.chars().collect();
+    let idx = chars
+        .iter()
+        .position(|c| c.is_ascii_alphanumeric())
+        .expect("base64 alphanumeric char");
+    chars[idx] = if chars[idx] == 'A' { 'B' } else { 'A' };
+    chars.into_iter().collect()
+}
+
+fn has_element_named(window: &Window, target_id: &str) -> bool {
+    window.elements().into_iter().any(|el| {
+        el.path()
+            .iter()
+            .any(|id| matches!(id, ElementId::Name(name) if name.as_ref() == target_id))
+    })
+}
+
+fn has_verify_tag(window: &Window, expected_label: &str) -> bool {
+    has_element_named(window, "asym-verify-tag")
+        || window
+            .elements()
+            .into_iter()
+            .any(|el| el.label() == Some(expected_label))
+}
+
+fn has_error_alert(window: &Window, expected_substring: &str) -> bool {
+    has_element_named(window, "asym-error-alert")
+        || window
+            .elements()
+            .into_iter()
+            .any(|el| el.label().is_some_and(|l| l.contains(expected_substring)))
+}
+
+async fn wait_for_asym_idle(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<AppShell>,
+) {
+    cx.background_executor.run_until_parked();
+    let shell_wait = shell.clone();
+    cx.wait_for(handle, Duration::from_secs(10), move |_, cx| {
+        let (_, right) = shell_wait.read(cx).active_status(cx);
+        right != "生成中…" && right != "计算中…"
+    })
+    .await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .expect("render after async asymmetric op");
+}
+
+async fn wait_for_asym_output(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<AppShell>,
+    pane_id: &'static str,
+) -> String {
+    cx.background_executor.run_until_parked();
+    let shell_wait = shell.clone();
+    cx.wait_for(handle, Duration::from_secs(10), move |window, cx| {
+        let (_, right) = shell_wait.read(cx).active_status(cx);
+        let busy = right == "生成中…" || right == "计算中…";
+        let input = find_input_in_pane(window, pane_id);
+        let val = input.value().unwrap_or("");
+        !busy && !val.is_empty()
+    })
+    .await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        find_input_in_pane(window, pane_id)
+            .value()
+            .expect("output pane value")
+            .to_string()
+    })
+    .expect("read async asymmetric output")
+}
+
+#[gpui_kit::test]
+async fn asymmetric_algo_switch_converges_tabs_and_preserves_buffers(cx: &mut TestAppContext) {
+    let (handle, shell) = open_app_window(cx).await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        click_nav(window, "非对称密码", cx);
+        assert_eq!(shell.read(cx).active_nav(), NavItem::Asymmetric);
+
+        // SM2 (index 0): 3 tabs, no param select.
+        assert!(window.try_find("asym-param-select").is_none());
+        assert_eq!(asym_tab_count(window), 3);
+        assert!(tab_bar_has_label(window, "asym-tabs", "加解密"));
+        click_tab_in_bar(window, "asym-tabs", 1, cx);
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            ("非对称密码 · SM2 · 加解密".to_string(), "就绪".to_string())
+        );
+        replace_input_in_pane(window, "asym-crypto-in-pane", "sm2-saved-input", cx);
+
+        // SM2 (0) -> Ed25519 (2): 2 tabs (no 加解密), no param select.
+        select_step(window, "asym-algo-select", 2, cx);
+    })
+    .expect("select Ed25519");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("asym-param-select").is_none());
+        assert_eq!(asym_tab_count(window), 2);
+        assert!(!tab_bar_has_label(window, "asym-tabs", "加解密"));
+        assert!(tab_bar_has_label(window, "asym-tabs", "密钥"));
+        assert!(tab_bar_has_label(window, "asym-tabs", "签名验签"));
+        click_tab_in_bar(window, "asym-tabs", 1, cx);
+        assert!(window.try_find("asym-ml-dsa-context").is_none());
+        assert!(window.try_find("asym-slh-dsa-context").is_none());
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · Ed25519 · 签名验签".to_string(),
+                "就绪".to_string()
+            )
+        );
+        replace_input_in_pane(window, "asym-sign-msg-pane", "ed25519-saved-msg", cx);
+
+        // Ed25519 (2) -> ML-KEM (3): only 密钥 and 密钥封装, param select visible.
+        select_step(window, "asym-algo-select", 1, cx);
+    })
+    .expect("select ML-KEM");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("asym-param-select").is_some());
+        assert_eq!(asym_tab_count(window), 2);
+        assert!(!tab_bar_has_label(window, "asym-tabs", "加解密"));
+        assert!(!tab_bar_has_label(window, "asym-tabs", "签名验签"));
+        assert!(tab_bar_has_label(window, "asym-tabs", "密钥"));
+        assert!(tab_bar_has_label(window, "asym-tabs", "密钥封装"));
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · ML-KEM-768 · 密钥".to_string(),
+                "就绪".to_string()
+            )
+        );
+
+        // ML-KEM (3) -> ML-DSA (4): 2 tabs (no 加解密), param select visible.
+        select_step(window, "asym-algo-select", 1, cx);
+    })
+    .expect("select ML-DSA");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("asym-param-select").is_some());
+        assert_eq!(asym_tab_count(window), 2);
+        assert!(!tab_bar_has_label(window, "asym-tabs", "加解密"));
+        click_tab_in_bar(window, "asym-tabs", 1, cx);
+        assert!(window.try_find("asym-ml-dsa-context").is_some());
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · ML-DSA-65 · 签名验签".to_string(),
+                "就绪".to_string()
+            )
+        );
+
+        // ML-DSA (4) -> SLH-DSA (5): 2 tabs (no 加解密), status shows full SLH-DSA name.
+        select_step(window, "asym-algo-select", 1, cx);
+    })
+    .expect("select SLH-DSA");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("asym-param-select").is_some());
+        assert_eq!(asym_tab_count(window), 2);
+        assert!(!tab_bar_has_label(window, "asym-tabs", "加解密"));
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · SLH-DSA-SHA2-128f · 密钥".to_string(),
+                "就绪".to_string()
+            )
+        );
+        click_tab_in_bar(window, "asym-tabs", 1, cx);
+        assert!(window.try_find("asym-slh-dsa-context").is_some());
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · SLH-DSA-SHA2-128f · 签名验签".to_string(),
+                "就绪".to_string()
+            )
+        );
+
+        // SLH-DSA param switch updates status bar without auto-computing.
+        select_step(window, "asym-param-select", -1, cx);
+    })
+    .expect("switch SLH-DSA param");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let (left, right) = shell.read(cx).active_status(cx);
+        assert!(
+            left.starts_with("非对称密码 · SLH-DSA-") && left.ends_with(" · 签名验签"),
+            "unexpected SLH-DSA status: {left:?}"
+        );
+        assert_ne!(left, "非对称密码 · SLH-DSA-SHA2-128f · 签名验签");
+        assert_eq!(right, "就绪");
+
+        // Switch back to Ed25519 (5 -> 2): tab and message buffer preserved.
+        select_step(window, "asym-algo-select", -3, cx);
+    })
+    .expect("switch back to Ed25519");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · Ed25519 · 签名验签".to_string(),
+                "就绪".to_string()
+            )
+        );
+        assert_eq!(
+            find_input_in_pane(window, "asym-sign-msg-pane").value(),
+            Some("ed25519-saved-msg")
+        );
+
+        // Switch back to SM2 (2 -> 0): tab and crypto input buffer preserved.
+        select_step(window, "asym-algo-select", -2, cx);
+    })
+    .expect("switch back to SM2");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            ("非对称密码 · SM2 · 加解密".to_string(), "就绪".to_string())
+        );
+        assert_eq!(
+            find_input_in_pane(window, "asym-crypto-in-pane").value(),
+            Some("sm2-saved-input")
+        );
+    })
+    .expect("verify SM2 preserved state");
+}
+
+#[gpui_kit::test]
+async fn asymmetric_ml_kem_full_flow_reencode_and_contracts(cx: &mut TestAppContext) {
+    let (handle, shell) = open_app_window(cx).await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        click_nav(window, "非对称密码", cx);
+        // SM2 (0) -> ML-KEM (3)
+        select_step(window, "asym-algo-select", 3, cx);
+    })
+    .expect("navigate to ML-KEM");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · ML-KEM-768 · 密钥".to_string(),
+                "就绪".to_string()
+            )
+        );
+        window.click("asym-gen-key", cx);
+    })
+    .expect("generate ML-KEM keypair");
+
+    let pub_key = wait_for_asym_output(cx, handle, &shell, "asym-pub-key-pane").await;
+    let priv_key = cx
+        .update_window(handle, |_, window, _| {
+            find_input_in_pane(window, "asym-priv-key-pane")
+                .value()
+                .expect("ML-KEM private key")
+                .to_string()
+        })
+        .expect("read private key");
+    assert!(pub_key.starts_with("-----BEGIN"));
+    assert!(priv_key.starts_with("-----BEGIN"));
+
+    // Switching key format must NOT clear or regenerate keypair.
+    cx.update_window(handle, |_, window, cx| {
+        select_step(window, "asym-ml-kem-key-fmt", 1, cx);
+    })
+    .expect("switch ML-KEM key format to Base64");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            find_input_in_pane(window, "asym-pub-key-pane").value(),
+            Some(pub_key.as_str())
+        );
+        assert_eq!(
+            find_input_in_pane(window, "asym-priv-key-pane").value(),
+            Some(priv_key.as_str())
+        );
+
+        // Switch to 密钥封装 tab and encapsulate via actions::EXECUTE_KEY.
+        click_tab_in_bar(window, "asym-tabs", 1, cx);
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · ML-KEM-768 · 密钥封装".to_string(),
+                "就绪".to_string()
+            )
+        );
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("execute ML-KEM encapsulate");
+
+    let ct_b64 = wait_for_asym_output(cx, handle, &shell, "asym-kem-ct-pane").await;
+    let ss_b64 = cx
+        .update_window(handle, |_, window, cx| {
+            let ss = find_input_in_pane(window, "asym-kem-ss-pane")
+                .value()
+                .expect("ML-KEM shared secret")
+                .to_string();
+            assert!(!ss.is_empty());
+
+            // Left ciphertext pane must be read-only in Encapsulate mode.
+            let ct_in = find_input_in_pane(window, "asym-kem-ct-pane");
+            click_snapshot(window, &ct_in, cx);
+            window.input("TAMPER", cx);
+            assert_eq!(
+                find_input_in_pane(window, "asym-kem-ct-pane").value(),
+                Some(ct_b64.as_str()),
+                "ciphertext pane should be read-only in encapsulate mode"
+            );
+            ss
+        })
+        .expect("verify encapsulate outputs and readonly");
+
+    let ct_raw =
+        cipher_core::decode_bytes(&ct_b64, BytesFormat::Base64).expect("decode ML-KEM-768 ct");
+    let ss_raw =
+        cipher_core::decode_bytes(&ss_b64, BytesFormat::Base64).expect("decode ML-KEM-768 ss");
+    assert_eq!(ct_raw.len(), 1088);
+    assert_eq!(ss_raw.len(), 32);
+
+    // Format switch Base64 -> Hex -> Base64 re-encodes in place without re-encapsulating.
+    cx.update_window(handle, |_, window, cx| {
+        select_step(window, "asym-kem-fmt", -1, cx);
+    })
+    .expect("switch KEM format to Hex");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let ct_hex = find_input_in_pane(window, "asym-kem-ct-pane")
+            .value()
+            .expect("hex ciphertext")
+            .to_string();
+        let ss_hex = find_input_in_pane(window, "asym-kem-ss-pane")
+            .value()
+            .expect("hex shared secret")
+            .to_string();
+        assert_eq!(
+            cipher_core::decode_bytes(&ct_hex, BytesFormat::Hex).expect("valid hex ct"),
+            ct_raw
+        );
+        assert_eq!(
+            cipher_core::decode_bytes(&ss_hex, BytesFormat::Hex).expect("valid hex ss"),
+            ss_raw
+        );
+
+        select_step(window, "asym-kem-fmt", 1, cx);
+    })
+    .expect("switch KEM format back to Base64");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            find_input_in_pane(window, "asym-kem-ct-pane").value(),
+            Some(ct_b64.as_str())
+        );
+        assert_eq!(
+            find_input_in_pane(window, "asym-kem-ss-pane").value(),
+            Some(ss_b64.as_str())
+        );
+
+        // Switch 封装 -> 解封装: must stay manual and keep ciphertext for reuse.
+        click_tab_in_bar(window, "asym-kem-mode", 1, cx);
+        assert!(window.try_find("asym-error-alert").is_none());
+        assert_eq!(shell.read(cx).active_status(cx).1, "就绪");
+        assert_eq!(
+            find_input_in_pane(window, "asym-kem-ct-pane").value(),
+            Some(ct_b64.as_str())
+        );
+
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("execute ML-KEM decapsulate");
+
+    wait_for_asym_idle(cx, handle, &shell).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(shell.read(cx).active_status(cx).1, "就绪");
+        assert_eq!(
+            find_input_in_pane(window, "asym-kem-ss-pane").value(),
+            Some(ss_b64.as_str())
+        );
+
+        // Tamper 1 byte in ciphertext (same valid length) -> implicit rejection yields different ss.
+        let tampered = tamper_base64_char(&ct_b64);
+        replace_input_in_pane(window, "asym-kem-ct-pane", &tampered, cx);
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("decapsulate tampered ciphertext");
+
+    wait_for_asym_idle(cx, handle, &shell).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(shell.read(cx).active_status(cx).1, "就绪");
+        let ss_tampered = find_input_in_pane(window, "asym-kem-ss-pane")
+            .value()
+            .expect("tampered shared secret")
+            .to_string();
+        assert_ne!(ss_tampered, ss_b64);
+        assert_eq!(
+            cipher_core::decode_bytes(&ss_tampered, BytesFormat::Base64)
+                .expect("decode tampered ss")
+                .len(),
+            32
+        );
+
+        // Restore valid ciphertext and verify decapsulation recovers original shared secret.
+        replace_input_in_pane(window, "asym-kem-ct-pane", &ct_b64, cx);
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("decapsulate restored ciphertext");
+
+    wait_for_asym_idle(cx, handle, &shell).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(shell.read(cx).active_status(cx).1, "就绪");
+        assert_eq!(
+            find_input_in_pane(window, "asym-kem-ss-pane").value(),
+            Some(ss_b64.as_str())
+        );
+
+        // Invalid length ciphertext triggers error alert; mode switch clears it without auto-compute.
+        replace_input_in_pane(window, "asym-kem-ct-pane", "AAAA", cx);
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("decapsulate invalid length ciphertext");
+
+    wait_for_asym_idle(cx, handle, &shell).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(shell.read(cx).active_status(cx).1, "错误");
+        assert!(
+            has_error_alert(window, "密文长度"),
+            "expected asym-error-alert for invalid ciphertext length"
+        );
+
+        click_tab_in_bar(window, "asym-kem-mode", 0, cx);
+        assert!(!has_error_alert(window, "密文长度"));
+        assert_eq!(shell.read(cx).active_status(cx).1, "就绪");
+
+        // Trigger invalid length error again, then verify parameter switch clears stale error.
+        click_tab_in_bar(window, "asym-kem-mode", 1, cx);
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("re-trigger invalid length error");
+
+    wait_for_asym_idle(cx, handle, &shell).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(shell.read(cx).active_status(cx).1, "错误");
+        assert!(has_error_alert(window, "密文长度"));
+        select_step(window, "asym-param-select", 1, cx);
+    })
+    .expect("switch ML-KEM parameter set");
+
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!has_error_alert(window, "密文长度"));
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · ML-KEM-1024 · 密钥封装".to_string(),
+                "就绪".to_string()
+            )
+        );
+    })
+    .expect("verify ML-KEM param switch clears error");
+}
+
+#[gpui_kit::test]
+async fn asymmetric_ed25519_sign_verify_reencode_and_contracts(cx: &mut TestAppContext) {
+    let (handle, shell) = open_app_window(cx).await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        click_nav(window, "非对称密码", cx);
+        // SM2 (0) -> Ed25519 (2)
+        select_step(window, "asym-algo-select", 2, cx);
+    })
+    .expect("navigate to Ed25519");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · Ed25519 · 密钥".to_string(),
+                "就绪".to_string()
+            )
+        );
+        window.click("asym-gen-key", cx);
+    })
+    .expect("generate Ed25519 keypair");
+
+    let pub_key = wait_for_asym_output(cx, handle, &shell, "asym-pub-key-pane").await;
+    let priv_key = cx
+        .update_window(handle, |_, window, _| {
+            find_input_in_pane(window, "asym-priv-key-pane")
+                .value()
+                .expect("Ed25519 private key")
+                .to_string()
+        })
+        .expect("read Ed25519 private key");
+
+    // Switching key format must not regenerate or clear keys.
+    cx.update_window(handle, |_, window, cx| {
+        select_step(window, "asym-ed25519-key-fmt", 2, cx);
+    })
+    .expect("switch Ed25519 key format to Hex");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            find_input_in_pane(window, "asym-pub-key-pane").value(),
+            Some(pub_key.as_str())
+        );
+        assert_eq!(
+            find_input_in_pane(window, "asym-priv-key-pane").value(),
+            Some(priv_key.as_str())
+        );
+
+        click_tab_in_bar(window, "asym-tabs", 1, cx);
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · Ed25519 · 签名验签".to_string(),
+                "就绪".to_string()
+            )
+        );
+        replace_input_in_pane(window, "asym-sign-msg-pane", "hello-ed25519", cx);
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("sign Ed25519 message");
+
+    let sig_hex = wait_for_asym_output(cx, handle, &shell, "asym-sig-out-pane").await;
+    let sig_raw =
+        cipher_core::decode_bytes(&sig_hex, BytesFormat::Hex).expect("decode Ed25519 hex sig");
+    assert_eq!(sig_raw.len(), 64);
+
+    // Format switch Hex -> Base64 -> Hex re-encodes losslessly.
+    cx.update_window(handle, |_, window, cx| {
+        select_step(window, "asym-sig-fmt", 1, cx);
+    })
+    .expect("switch Ed25519 sig format to Base64");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let sig_b64 = find_input_in_pane(window, "asym-sig-out-pane")
+            .value()
+            .expect("base64 signature")
+            .to_string();
+        assert_eq!(
+            cipher_core::decode_bytes(&sig_b64, BytesFormat::Base64).expect("decode base64 sig"),
+            sig_raw
+        );
+
+        // Switch to 公钥验签 without auto-computing.
+        click_tab_in_bar(window, "asym-sign-mode", 1, cx);
+        assert!(!has_element_named(window, "asym-verify-tag"));
+        assert_eq!(shell.read(cx).active_status(cx).1, "就绪");
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("verify Ed25519 signature");
+
+    wait_for_asym_idle(cx, handle, &shell).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(shell.read(cx).active_status(cx).1, "验签通过");
+        assert!(
+            has_verify_tag(window, "验签通过"),
+            "expected asym-verify-tag (验签通过)"
+        );
+
+        // Switching signature format clears verify tag and re-encodes back to Hex.
+        select_step(window, "asym-sig-fmt", -1, cx);
+    })
+    .expect("switch Ed25519 sig format back to Hex");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!has_element_named(window, "asym-verify-tag"));
+        assert_eq!(shell.read(cx).active_status(cx).1, "就绪");
+        assert_eq!(
+            find_input_in_pane(window, "asym-sig-out-pane").value(),
+            Some(sig_hex.as_str())
+        );
+
+        // Verify fails after modifying message.
+        replace_input_in_pane(window, "asym-sign-msg-pane", "hello-ed25519-tampered", cx);
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("verify tampered Ed25519 message");
+
+    wait_for_asym_idle(cx, handle, &shell).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(shell.read(cx).active_status(cx).1, "验签失败");
+        assert!(
+            has_verify_tag(window, "验签失败"),
+            "expected asym-verify-tag (验签失败)"
+        );
+
+        // Switching mode back to 私钥签名 clears verify tag.
+        click_tab_in_bar(window, "asym-sign-mode", 0, cx);
+        assert!(!has_element_named(window, "asym-verify-tag"));
+        assert_eq!(shell.read(cx).active_status(cx).1, "就绪");
+    })
+    .expect("verify mode switch clears Ed25519 verify tag");
+}
+
+#[gpui_kit::test]
+async fn asymmetric_ml_dsa_sign_verify_context_and_param_switch(cx: &mut TestAppContext) {
+    let (handle, shell) = open_app_window(cx).await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        click_nav(window, "非对称密码", cx);
+        // SM2 (0) -> ML-DSA (4)
+        select_step(window, "asym-algo-select", 4, cx);
+    })
+    .expect("navigate to ML-DSA");
+
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · ML-DSA-65 · 密钥".to_string(),
+                "就绪".to_string()
+            )
+        );
+        window.click("asym-gen-key", cx);
+    })
+    .expect("generate ML-DSA keypair");
+
+    let _pub_key = wait_for_asym_output(cx, handle, &shell, "asym-pub-key-pane").await;
+
+    cx.update_window(handle, |_, window, cx| {
+        click_tab_in_bar(window, "asym-tabs", 1, cx);
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · ML-DSA-65 · 签名验签".to_string(),
+                "就绪".to_string()
+            )
+        );
+        replace_input_in_pane(window, "asym-sign-msg-pane", "ml-dsa-msg", cx);
+        replace_single_line_input(window, "asym-ml-dsa-context", "ctx-2026", cx);
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("sign ML-DSA message with context");
+
+    let sig_b64 = wait_for_asym_output(cx, handle, &shell, "asym-sig-out-pane").await;
+    let sig_raw =
+        cipher_core::decode_bytes(&sig_b64, BytesFormat::Base64).expect("decode ML-DSA-65 sig");
+    assert_eq!(sig_raw.len(), 3309);
+
+    // Format switch Base64 -> Hex -> Base64 re-encodes losslessly.
+    cx.update_window(handle, |_, window, cx| {
+        select_step(window, "asym-sig-fmt", -1, cx);
+    })
+    .expect("switch ML-DSA sig format to Hex");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let sig_hex = find_input_in_pane(window, "asym-sig-out-pane")
+            .value()
+            .expect("ML-DSA hex signature")
+            .to_string();
+        assert_eq!(
+            cipher_core::decode_bytes(&sig_hex, BytesFormat::Hex).expect("decode hex sig"),
+            sig_raw
+        );
+        select_step(window, "asym-sig-fmt", 1, cx);
+    })
+    .expect("switch ML-DSA sig format back to Base64");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            find_input_in_pane(window, "asym-sig-out-pane").value(),
+            Some(sig_b64.as_str())
+        );
+
+        // Switch to 公钥验签 without auto-computing and verify matching context passes.
+        click_tab_in_bar(window, "asym-sign-mode", 1, cx);
+        assert!(!has_element_named(window, "asym-verify-tag"));
+        assert_eq!(shell.read(cx).active_status(cx).1, "就绪");
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("verify ML-DSA with matching context");
+
+    wait_for_asym_idle(cx, handle, &shell).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(shell.read(cx).active_status(cx).1, "验签通过");
+        assert!(
+            has_verify_tag(window, "验签通过"),
+            "expected asym-verify-tag (验签通过)"
+        );
+
+        // Changing Context clears verify tag immediately and fails verification.
+        replace_single_line_input(window, "asym-ml-dsa-context", "ctx-wrong", cx);
+    })
+    .expect("edit ML-DSA context to ctx-wrong");
+
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).active_status(cx).1, "就绪");
+        assert!(!has_element_named(window, "asym-verify-tag"));
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("verify ML-DSA with mismatched context");
+
+    wait_for_asym_idle(cx, handle, &shell).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(shell.read(cx).active_status(cx).1, "验签失败");
+        assert!(
+            has_verify_tag(window, "验签失败"),
+            "expected asym-verify-tag (验签失败)"
+        );
+
+        // Context over 255 bytes triggers error alert and clears verify tag.
+        let long_ctx = "a".repeat(256);
+        replace_single_line_input(window, "asym-ml-dsa-context", &long_ctx, cx);
+    })
+    .expect("edit ML-DSA context to >255 bytes");
+
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!has_element_named(window, "asym-verify-tag"));
+        window.press(actions::EXECUTE_KEY, cx);
+    })
+    .expect("verify ML-DSA with >255 byte context");
+
+    wait_for_asym_idle(cx, handle, &shell).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(shell.read(cx).active_status(cx).1, "错误");
+        assert!(has_error_alert(window, "255"));
+        assert!(!has_element_named(window, "asym-verify-tag"));
+
+        // Switching parameter set clears stale error and stays manual.
+        select_step(window, "asym-param-select", 1, cx);
+    })
+    .expect("switch ML-DSA parameter set");
+
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!has_error_alert(window, "255"));
+        assert_eq!(
+            shell.read(cx).active_status(cx),
+            (
+                "非对称密码 · ML-DSA-87 · 签名验签".to_string(),
+                "就绪".to_string()
+            )
+        );
+    })
+    .expect("verify ML-DSA param switch clears error");
+}
